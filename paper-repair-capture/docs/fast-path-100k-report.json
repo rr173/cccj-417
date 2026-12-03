@@ -1,0 +1,78 @@
+{
+  "decoy_pool": "/tmp/cs-fast-path/photo-archive/other-photo-pool",
+  "decoys": {
+    "created": 100000,
+    "seconds": 8.055
+  },
+  "gc": {
+    "cleaned_trash": [],
+    "dry_run": false,
+    "missing": [],
+    "pinned": [],
+    "pinned_count": 0,
+    "reclaimed": [
+      {
+        "active_lease_count": 0,
+        "group_rel": "groups/R-FAST-CURRENT/v1",
+        "photo_count": 20,
+        "reclaimed_at": "2026-12-03T11:05:42.968926+00:00",
+        "repair_id": "R-FAST-CURRENT",
+        "total_bytes": 1280,
+        "trash_rel": "trash/R-FAST-CURRENT__v1__51dbfd1f7599",
+        "version": 1
+      }
+    ],
+    "reclaimed_count": 1
+  },
+  "gc_listings": {
+    "decoy_listing_hits": [],
+    "distinct_listed_directories": [
+      "/tmp/cs-fast-path/photo-archive/trash",
+      "/tmp/cs-fast-path/ticket-files/leases",
+      "/tmp/cs-fast-path/ticket-files/withdrawals"
+    ],
+    "list_calls": 3,
+    "listed_path_count": 3
+  },
+  "group_gone_after_gc": true,
+  "involved_result": {
+    "committed_at": "2026-12-03T11:05:42.913795+00:00",
+    "group_rel": "groups/R-FAST-CURRENT/v1",
+    "idempotent_replay": false,
+    "operation_id": "op-fast-current",
+    "page_directory_rel": "groups/R-FAST-CURRENT/v1/page-directory.json",
+    "pages": [
+      "back",
+      "front"
+    ],
+    "photo_count": 20,
+    "repair_id": "R-FAST-CURRENT",
+    "resumed": false,
+    "total_bytes": 1280,
+    "version": 1,
+    "version_label": "v1"
+  },
+  "ok": true,
+  "recovery": {
+    "committed_operations": 1,
+    "completed_pending": 0,
+    "leases_active": 0,
+    "notes": [],
+    "operations_seen": 1,
+    "pending_remaining": 0,
+    "photo_list_calls": 0,
+    "withdrawals_seen": 0
+  },
+  "recovery_listings": {
+    "decoy_listing_hits": [],
+    "distinct_listed_directories": [
+      "/tmp/cs-fast-path/ticket-files/leases",
+      "/tmp/cs-fast-path/ticket-files/operations",
+      "/tmp/cs-fast-path/ticket-files/withdrawals"
+    ],
+    "list_calls": 3,
+    "listed_path_count": 3
+  },
+  "recovery_seconds": 0.006412,
+  "root": "/tmp/cs-fast-path"
+}

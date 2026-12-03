@@ -1,0 +1,442 @@
+{
+  "acknowledged_reboot": {
+    "first_version": 1,
+    "idempotent_replay": true,
+    "name": "acknowledged-repair-survives-reboot",
+    "ok": true,
+    "photos_verified": 6,
+    "recovery": {
+      "committed_operations": 1,
+      "completed_pending": 0,
+      "leases_active": 0,
+      "notes": [],
+      "operations_seen": 1,
+      "pending_remaining": 0,
+      "photo_list_calls": 8,
+      "withdrawals_seen": 0
+    },
+    "replay_version": 1
+  },
+  "lease_reboot_gc": {
+    "credential_after_release_error": "LeaseError: lease lease_bb492611ea6d8e4782142ca7 is 'released'; its read credential can no longer be used",
+    "gc_pinned": {
+      "cleaned_trash": [],
+      "dry_run": false,
+      "missing": [],
+      "pinned": [
+        {
+          "lease_ids": [
+            "lease_bb492611ea6d8e4782142ca7"
+          ],
+          "repair_id": "R-READER",
+          "version": 1
+        }
+      ],
+      "pinned_count": 1,
+      "reclaimed": [],
+      "reclaimed_count": 0
+    },
+    "gc_reclaimed": {
+      "cleaned_trash": [],
+      "dry_run": false,
+      "missing": [],
+      "pinned": [],
+      "pinned_count": 0,
+      "reclaimed": [
+        {
+          "active_lease_count": 0,
+          "group_rel": "groups/R-READER/v1",
+          "photo_count": 4,
+          "reclaimed_at": "2026-12-03T11:19:21.302722+00:00",
+          "repair_id": "R-READER",
+          "total_bytes": 320,
+          "trash_rel": "trash/R-READER__v1__8516917d1292",
+          "version": 1
+        }
+      ],
+      "reclaimed_count": 1
+    },
+    "name": "lease-survives-reboot-withdraw-release-gc",
+    "ok": true,
+    "old_photos_after_new_publish": 4,
+    "old_photos_after_reboot": 4,
+    "old_photos_before": 4,
+    "recovery": {
+      "committed_operations": 2,
+      "completed_pending": 0,
+      "leases_active": 1,
+      "notes": [],
+      "operations_seen": 2,
+      "pending_remaining": 0,
+      "photo_list_calls": 16,
+      "withdrawals_seen": 0
+    },
+    "v1": 1,
+    "v2": 2
+  },
+  "matrix": [
+    {
+      "crash_point": "archive.photos_staged",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "archive.photos_staged"
+        }
+      ],
+      "final_group_after_crash_exists": false,
+      "idempotent_replay": false,
+      "name": "archive.photos_staged",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 0,
+        "pending_remaining": 0,
+        "photo_list_calls": 4,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": null,
+      "version": 1
+    },
+    {
+      "crash_point": "archive.manifest_staged",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "archive.manifest_staged"
+        }
+      ],
+      "final_group_after_crash_exists": false,
+      "idempotent_replay": true,
+      "name": "archive.manifest_staged",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": true,
+      "version": 1
+    },
+    {
+      "crash_point": "ticket.op_claim_persisted",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "ticket.op_claim_persisted"
+        }
+      ],
+      "final_group_after_crash_exists": false,
+      "idempotent_replay": true,
+      "name": "ticket.op_claim_persisted",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": true,
+      "version": 1
+    },
+    {
+      "crash_point": "archive.before_group_rename",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "archive.before_group_rename"
+        }
+      ],
+      "final_group_after_crash_exists": false,
+      "idempotent_replay": true,
+      "name": "archive.before_group_rename",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": true,
+      "version": 1
+    },
+    {
+      "crash_point": "archive.group_rename_ack_before_entry_fsync",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "archive.group_rename_ack_before_entry_fsync"
+        }
+      ],
+      "final_group_after_crash_exists": false,
+      "idempotent_replay": true,
+      "name": "archive.group_rename_ack_before_entry_fsync",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": true,
+      "version": 1
+    },
+    {
+      "crash_point": "archive.group_directory_persisted",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "archive.group_directory_persisted"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "archive.group_directory_persisted",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "ticket.committed_written",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "ticket.committed_written"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "ticket.committed_written",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 0,
+        "completed_pending": 1,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": true,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "ticket.operation_committed",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "ticket.operation_committed"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "ticket.operation_committed",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 1,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "ticket.counter_committed",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "ticket.counter_committed"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "ticket.counter_committed",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 1,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "catalog.versioned_written",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "catalog.versioned_written"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "catalog.versioned_written",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 1,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "catalog.current_published",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "catalog.current_published"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "catalog.current_published",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 1,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": false,
+      "version": 1
+    },
+    {
+      "crash_point": "station.before_success_response",
+      "crashed": true,
+      "error": null,
+      "events": [
+        {
+          "cycle": 1,
+          "detail": "power_loss",
+          "point": "station.before_success_response"
+        }
+      ],
+      "final_group_after_crash_exists": true,
+      "idempotent_replay": true,
+      "name": "station.before_success_response",
+      "ok": true,
+      "photos_verified": 4,
+      "recovery": {
+        "committed_operations": 1,
+        "completed_pending": 0,
+        "leases_active": 0,
+        "notes": [],
+        "operations_seen": 1,
+        "pending_remaining": 0,
+        "photo_list_calls": 8,
+        "withdrawals_seen": 0
+      },
+      "resumed": false,
+      "stage_after_crash_exists": false,
+      "version": 1
+    }
+  ],
+  "matrix_count": 12,
+  "matrix_passed": 12,
+  "ok": true
+}

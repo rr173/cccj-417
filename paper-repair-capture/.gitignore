@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+runtime/
+*.tmp
+.DS_Store
