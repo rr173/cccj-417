@@ -24,6 +24,24 @@ echo "==> Real subprocess crash/restart at rename-ack boundary"
 rm -rf runtime/process-fault-check
 python3 scripts/process_fault_check.py --root runtime/process-fault-check
 
+echo "==> Dual-review QC multi-process workflow (conflict/rounds/closure/acceptance/GC)"
+rm -rf runtime/qc-workflow
+python3 scripts/qc_workflow_check.py --root runtime/qc-workflow > runtime/qc-workflow-report.json
+python3 - <<'PY'
+import json
+report = json.load(open("runtime/qc-workflow-report.json", encoding="utf-8"))
+assert report["ok"] is True, report
+required = [
+    "conflict_batch_rejected",
+    "stale_batch_rejected",
+    "acceptance_evidence_after_gc",
+    "restart_view_ok",
+]
+for key in required:
+    assert report["assertions"].get(key) is True, (key, report["assertions"])
+print("qc workflow report ok:", report["acceptance_id"], report["evidence_entries"], "evidence entries")
+PY
+
 echo
 echo "All standard checks passed."
 echo "Optional 100,000-file real-disk fast-path proof:"

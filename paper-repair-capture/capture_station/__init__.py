@@ -10,6 +10,11 @@ from .errors import (
     GroupNotReadableError,
     LeaseError,
     OperationConflictError,
+    QcConflictError,
+    QcError,
+    QcNotFoundError,
+    QcStateError,
+    QcValidationError,
     PowerLoss,
     UnknownRepairVersionError,
     ValidationError,
@@ -24,12 +29,16 @@ from .model import (
     SubmitRequest,
     SubmitResult,
 )
+from .qc import BatchItem, QcService, SlotAssignment
 from .station import CaptureStation, GCResult
 from .testing import deterministic_photo, make_demo_request, test_bytes
 
 __all__ = [
     "CaptureStation",
     "GCResult",
+    "QcService",
+    "SlotAssignment",
+    "BatchItem",
     "LocalDisk",
     "SimulatedPowerDisk",
     "FaultController",
@@ -42,6 +51,11 @@ __all__ = [
     "UnknownRepairVersionError",
     "LeaseError",
     "GroupNotReadableError",
+    "QcError",
+    "QcNotFoundError",
+    "QcStateError",
+    "QcValidationError",
+    "QcConflictError",
     "MAX_PHOTOS_PER_SUBMISSION",
     "PhotoInput",
     "SubmitRequest",

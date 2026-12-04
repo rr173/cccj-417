@@ -18,6 +18,18 @@
 - 恢复/GC 只读取票据索引和已知组路径，不扫描十万个无关照片文件；
 - 内置确定性故障模拟器，覆盖 12 个断电边界，包括题目给出的
   **目录重命名应答已出现、但照片父目录项尚未 fsync 落盘**。
+- 在拍摄台后端之上新增**双人质检（QC）与验收单**业务：管理员为某次修补
+  开质检单、选定已提交且未撤下的版本、指定两名不同阅片员并为每张照片
+  分配单内唯一槽位；阅片员分批离线/在线交稿，带轮次与上一条判定编号做
+  整批乐观冲突校验；复拍仍走原提交功能，管理员把质检单推进到更高版本并
+  给出槽位↔新照片的一一对应（恰好用完该版照片）；按实际字节比较，换序号
+  但字节不变的合格判定继续有效，任一轮次切换发生过字节变化则该槽位历史
+  合格判定永久失效（换回旧字节也不恢复）；需整改记录不随复拍消失，只有
+  提出问题的阅片员提交当下有效的新合格判定才能闭合其全部未闭合问题；
+  放行要求所有槽位两人均有有效合格判定且无未闭合问题，成功后生成固定
+  验收单（含最终对应关系、历次整改/闭合所依据的判定与照片坐标、证据索引），
+  可凭验收单编号读取各轮证据原字节。QC 证据在票据目录下独立保存副本，
+  不申请读租约、不阻止撤下/回收；原组被 GC 删除后质检证据仍完整可读。
 
 ## 目录布局
 
@@ -41,7 +53,14 @@
   leases/<lease-id>.json            # 读租约（只存 token 的 SHA-256）
   withdrawals/<repair-id>__v<N>.json
   gc/<repair-id>__v<N>__<nonce>.json
-  locks/                            # operation-*.lock / repair-*.lock
+  locks/                            # operation-*.lock / repair-*.lock / qc-order-*.lock
+  qc/                               # 双人质检业务（与原归档完全独立的证据副本）
+    orders/<order-id>.json          # 质检单聚合：轮次映射、判定链、问题、批次索引
+    batches/<batch-id>.json         # 每份交稿的审计票据（幂等重试依据）
+    acceptances/ACC-<order-id>.json # 固定验收单
+    evidence/<order-id>/round-<R>/slot-<NNNN>.bin  # 每轮每槽位照片原字节副本
+    evidence-staging/copy-<nonce>/  # 证据复制的私有暂存（重启可整体清除）
+    locks/qc-order-<order-id>.lock
 ```
 
 代码默认不创建数据库。所有提交事实都是 JSON 文件或不可变照片目录；原子性来自
@@ -52,12 +71,18 @@
 在项目根目录（本文件所在目录）执行：
 
 ```bash
-# 17 个单元/集成测试，约 9 秒；其中包含内存磁盘上的 10 万无关文件快路径测试
+# 45 个单元/集成测试，约 20 秒；其中 28 个覆盖双人质检（含真实子进程
+# QC 全流程与 8 线程跨 Station 并发合入），另有内存磁盘上的 10 万无关
+# 文件快路径测试
 python3 -m unittest discover -s tests -v
 
 # 12 个断电点矩阵 + 已回包修补重启 + 租约/撤下/释放/GC 全场景
 python3 -m capture_station.cli fault-matrix \
   --output docs/fault-matrix-report.json
+
+# 真实子进程跑完 QC 全业务：冲突整批回滚、并发交稿、复拍推进、字节变化
+# 失效/离线陈旧批拒绝、整改闭合、验收单、GC 后证据读取、重启恢复
+python3 scripts/qc_workflow_check.py --root runtime/qc-workflow
 
 # 两个真实进程并发提交两个不相交修补
 python3 scripts/concurrency_check.py \
@@ -168,6 +193,176 @@ python3 -m capture_station.cli release \
 python3 -m capture_station.cli gc \
   --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets"
 ```
+
+## 双人质检与验收单（QC）
+
+质检业务复用同一套 `CaptureStation` 本地后端与 JSON 票据/原子提交原语，
+入口是 `station.qc`（`capture_station.qc.QcService`），并在 `CaptureStation`
+上提供 `create_qc_order / submit_qc_batch / advance_qc_round /
+release_qc_order / qc_order_view / read_qc_acceptance_bytes / recover_qc`
+等委托方法。所有 QC 事实位于票据目录的 `qc/` 下，与照片归档目录分离。
+
+### 语义要点
+
+- **开单**：指定 `repair_id`、已提交且未撤下的 `version`、两名不同阅片员
+  （支持中文姓名），以及 `slot_no -> (page, sequence)` 的槽位分配；分配
+  必须与该版本照片构成双射（槽号单内唯一、每张照片恰好一个槽）。不传
+  分配时按 `(page, sequence)` 排序自动编号 `1..N`。
+- **交稿**：一批只属于一名指定阅片员，带 `round`（阅片轮次）和逐槽位的
+  `prev_judgment_id`（首次为 `null`）。判定为 `pass`/`rework`（也接受
+  `合格`/`需整改` 等别名），`rework` 必须填说明。批内同一槽位至多一次。
+  任一 `prev` 与当前链头不一致（含“原本为空却已被填入”）、槽位未知/
+  批内重复，或离线批所判槽位自其阅片轮次以来发生过字节变化，**整批冲突
+  且不生效**（`QcConflictError.conflicts` 列出全部原因）。`batch_id`
+  相同且载荷相同的重试返回原结果。
+- **判定链与失效**：每条已接受判定固化 `judgment_id`、轮次、实际版本、
+  照片坐标/哈希和 QC 证据路径。某槽位在轮次切换 `R -> R+1` 时字节不同，
+  则所有“阅片轮次 ≤ R”的合格判定失效；该事件按槽位锁存，之后即使映射
+  回初始字节也不恢复旧合格判定。新一轮上的新判定不受此前切换影响。
+- **整改闭合**：每条 `rework` 生成一个未闭合问题（`issue_id` 即判定号）。
+  同一阅片员在该槽位提交一条当下有效的 `pass` 时，闭合其在该槽位的全部
+  未闭合问题，并把闭合判定号与照片坐标写入问题记录；整改记录本身永不因
+  复拍消失。
+- **推进复拍**：复拍仍用 `submit_repair`（或 CLI `submit`）产生更高版本；
+  `advance_qc_round` 要求目标版本已提交、未撤下、版本号更高，并给出全部
+  原槽位到新版本照片的一一映射且恰好用完该版照片。切换时逐槽位比较
+  SHA-256（即实际字节），记录每次切换的变化明细。
+- **放行与验收单**：`release_qc_order` 校验所有槽位两名阅片员均有当前
+  有效 `pass` 且全局无未闭合问题；通过后写入固定验收单
+  `ACC-<order_id>`（编号对同一质检单恒定，重复放行/崩溃重试都返回原
+  编号与原文档）。验收单含最终照片对应关系、各轮映射与切换明细、全部
+  判定、历次整改及开合依据（判定号 + 照片坐标）、`evidence_index`。
+  放行后质检单冻结，任何交稿/推进都抛 `QcStateError`。
+- **证据独立与撤下回收**：每一轮被映射照片的字节在轮次票据提交前复制到
+  `qc/evidence/<order>/round-<R>/slot-<NNNN>.bin` 并 fsync、哈希校验；
+  QC 不签发读租约、不接入 GC 引用计数。因此原版本被 `withdraw_version`
+  + `garbage_collect` 删除后，`qc show`、`qc evidence`、
+  `qc verify-acceptance` 与 `read_qc_acceptance_bytes(acceptance_id, ...)`
+  仍可读取各轮原字节；没有 QC 或租约引用的撤下照片照常回收，撤下操作
+  永远不会被质检功能禁止。
+- **重启与未完成操作**：订单聚合 JSON 原子替换，证据先 durable 落位再
+  提交轮次/订单；`recover_qc()`（CLI `qc recover`，标准 `recover`
+  也会附带执行）清除 `evidence-staging/` 私暂存、删除未被订单引用的
+  轮次/订单证据目录（未完成操作整体取消），补齐缺失的批次审计票据和
+  验收单，并逐条目校验证据哈希。用稳定 `order_id`/`batch_id` 的重试
+  也可把中断的开单/交稿整体完成。
+
+### Python 接口示例
+
+```python
+from pathlib import Path
+from capture_station import CaptureStation, test_bytes, PhotoInput, SubmitRequest
+
+station = CaptureStation("/mnt/photo-disk/archive", "/mnt/ticket-disk/tickets")
+
+# 1) 原有提交功能产生 v1（这里用确定性测试字节模拟照片）。
+COORDS = [("front", 1), ("front", 2), ("back", 1), ("back", 2)]
+
+def submit(operation, seeds):
+    photos = [
+        PhotoInput(page=page, sequence=seq, data=test_bytes(seed, 48))
+        for (page, seq), seed in zip(COORDS, seeds)
+    ]
+    return station.submit_repair(
+        SubmitRequest(operation_id=operation, repair_id="R-1", photos=tuple(photos))
+    )
+
+submit("op-v1", ["s1", "s2", "s3", "s4"])
+
+# 2) 管理员开质检单：两名不同阅片员 + 槽位到照片的唯一分配。
+view = station.create_qc_order(
+    "R-1", 1, ["alice", "bob"],
+    [
+        {"slot_no": 1, "page": "front", "sequence": 1},
+        {"slot_no": 2, "page": "front", "sequence": 2},
+        {"slot_no": 3, "page": "back", "sequence": 1},
+        {"slot_no": 4, "page": "back", "sequence": 2},
+    ],
+    order_id="QC-20261204-001",
+)
+
+# 3) 阅片员交稿（可离线攒批、不同人/不同槽位合入；整批乐观校验）。
+station.submit_qc_batch("QC-20261204-001", "alice", 1, [
+    {"slot_no": 1, "verdict": "pass", "prev_judgment_id": None},
+    {"slot_no": 2, "verdict": "rework", "note": "折痕", "prev_judgment_id": None},
+], batch_id="B-alice-r1")
+station.submit_qc_batch("QC-20261204-001", "bob", 1, [
+    {"slot_no": 1, "verdict": "pass"},
+    {"slot_no": 2, "verdict": "rework", "note": "同样可见折痕"},
+    {"slot_no": 3, "verdict": "pass"},
+    {"slot_no": 4, "verdict": "pass"},
+], batch_id="B-bob-r1")
+
+# 4) 复拍仍走原提交；管理员把单子推进到 v2 并给出一一映射（用完 4 张）。
+submit("op-v2", ["v2-slot2-new", "s1", "s3", "v2-slot4-new"])
+station.advance_qc_round("QC-20261204-001", 2, [
+    {"slot_no": 1, "page": "front", "sequence": 2},  # 字节仍是 s1，仅序号换了
+    {"slot_no": 2, "page": "front", "sequence": 1},
+    {"slot_no": 3, "page": "back", "sequence": 1},
+    {"slot_no": 4, "page": "back", "sequence": 2},
+])
+
+# 5) 提出问题的阅片员在新轮次提交当下有效的合格判定闭合问题……
+# 6) 放行并取得固定验收单。
+result = station.release_qc_order("QC-20261204-001")
+acceptance_id = result["acceptance_id"]          # ACC-QC-20261204-001
+again = station.release_qc_order("QC-20261204-001")
+assert again["idempotent_replay"] is True
+
+# 凭验收单编号读取任意证据原字节（evidence_id / judgment_id / round+slot）。
+data, meta = station.read_qc_acceptance_bytes(
+    acceptance_id, evidence_id="EV-R2-S0002"
+)
+closure_bytes, _ = station.read_qc_acceptance_bytes(
+    acceptance_id, judgment_id="J000009"
+)
+```
+
+### QC 命令行
+
+```bash
+ROOT=/tmp/paper-repair-qc
+# 开单（--reviewer 出现两次；分配文件也可用 --assignments-file）
+python3 -m capture_station.cli qc create \
+  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" \
+  --repair R-1 --version 1 \
+  --reviewer alice --reviewer bob \
+  --order-id QC-001 --assignments-file assignments.json
+
+# 交稿：items 文件为 {"reviewer":..., "round":1, "batch_id":..., "items":[...]}
+python3 -m capture_station.cli qc submit \
+  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" \
+  --order QC-001 --items-file batch-alice-r1.json
+
+# 推进复拍版本（mapping 文件为 {"mapping":[{"slot_no":1,"page":"front","sequence":2},...]}）
+python3 -m capture_station.cli qc advance \
+  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" \
+  --order QC-001 --version 2 --mapping-file mapping-v2.json
+
+# 查询按槽位的两人状态、未闭合问题与各轮判定
+python3 -m capture_station.cli qc show \
+  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" --order QC-001
+
+# 放行 / 查看验收单 / 凭编号读证据 / 全量哈希核验 / 重启恢复
+python3 -m capture_station.cli qc release  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" --order QC-001
+python3 -m capture_station.cli qc acceptance --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" --acceptance-id ACC-QC-001
+python3 -m capture_station.cli qc evidence --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" \
+  --acceptance-id ACC-QC-001 --evidence-id EV-R2-S0002 --output slot2-r2.bin
+# 质检进行中也可按订单读取任意轮次/槽位的独立证据副本：
+python3 -m capture_station.cli qc order-evidence --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" \
+  --order QC-001 --round 2 --slot 2 --output slot2-r2.bin
+python3 -m capture_station.cli qc verify-acceptance --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets" --acceptance-id ACC-QC-001
+python3 -m capture_station.cli qc recover  --archive-dir "$ROOT/archive" --ticket-dir "$ROOT/tickets"
+
+# 交稿/复拍/撤下回收/放行可由不同进程执行；scripts/qc_workflow_check.py
+# 用真实子进程把上述全流程（含并发交稿、冲突、GC 后取证、重启）跑一遍。
+python3 scripts/qc_workflow_check.py --root "$ROOT/workflow"
+```
+
+`submit` 还支持可选的 `--photos-json manifest.json`，按
+`{"photos":[{"page":"front","sequence":1,"seed":"any-seed"}]}` 用
+`test_bytes(seed, size)` 生成测试字节，便于在不同版本/坐标间精确构造
+“字节相同/变化”的复拍场景；不传时保持原有 `--pages/--seed` 行为不变。
 
 ## 断电顺序与故障模拟器
 

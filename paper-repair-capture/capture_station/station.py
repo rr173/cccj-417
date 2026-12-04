@@ -49,6 +49,7 @@ from .model import (
     now_iso,
 )
 from .reader import Reader
+from .qc import BatchItem, QcService, SlotAssignment
 from .stores import (
     CatalogStore,
     Layout,
@@ -116,6 +117,9 @@ class CaptureStation:
         self.leases = LeaseStore(self.disk, self.layout)
         self.withdrawals = WithdrawalStore(self.disk, self.layout)
         self.archive = PhotoArchive(self.disk, self.layout)
+        # Dual-review QC workflow; it owns its own order/batch/acceptance
+        # tickets and an independent copy of every round's evidence bytes.
+        self.qc = QcService(self)
 
     # ------------------------------------------------------------------
     # Submission / idempotency
@@ -759,6 +763,101 @@ class CaptureStation:
             result.reclaimed.append(gc_record)
 
         return result
+
+    # ------------------------------------------------------------------
+    # Dual-review quality inspection (QC) delegation
+    # ------------------------------------------------------------------
+
+    def create_qc_order(
+        self,
+        repair_id: str,
+        version: int,
+        reviewers: Sequence[str],
+        assignments: Sequence[SlotAssignment | Mapping[str, Any]] | None = None,
+        *,
+        order_id: str | None = None,
+        created_by: str = "admin",
+    ) -> dict[str, Any]:
+        """Open a two-reviewer QC order on a committed, non-withdrawn version."""
+        return self.qc.create_order(
+            repair_id,
+            version,
+            reviewers,
+            assignments,
+            order_id=order_id,
+            created_by=created_by,
+        )
+
+    def get_qc_order(self, order_id: str) -> dict[str, Any]:
+        return self.qc.get_order(order_id)
+
+    def qc_order_view(self, order_id: str) -> dict[str, Any]:
+        """Per-slot reviewer states, open issues and full judgment history."""
+        return self.qc.order_view(order_id)
+
+    def list_qc_orders(self, repair_id: str | None = None) -> list[dict[str, Any]]:
+        return self.qc.list_orders(repair_id)
+
+    def submit_qc_batch(
+        self,
+        order_id: str,
+        reviewer: str,
+        round_no: int,
+        items: Sequence[BatchItem | Mapping[str, Any]],
+        *,
+        batch_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically merge one reviewer's offline/online judgment batch."""
+        return self.qc.submit_batch(
+            order_id, reviewer, round_no, items, batch_id=batch_id
+        )
+
+    def advance_qc_round(
+        self,
+        order_id: str,
+        version: int,
+        mapping: Sequence[SlotAssignment | Mapping[str, Any]],
+        *,
+        operator: str = "admin",
+    ) -> dict[str, Any]:
+        """Adopt a higher re-shoot version with a full slot photo mapping."""
+        return self.qc.advance_round(order_id, version, mapping, operator=operator)
+
+    def release_qc_order(
+        self, order_id: str, *, operator: str = "admin"
+    ) -> dict[str, Any]:
+        """Validate the dual-pass gate and issue the fixed acceptance doc."""
+        return self.qc.release_order(order_id, operator=operator)
+
+    def get_qc_acceptance(self, acceptance_id: str) -> dict[str, Any]:
+        return self.qc.get_acceptance(acceptance_id)
+
+    def read_qc_acceptance_bytes(
+        self,
+        acceptance_id: str,
+        *,
+        evidence_id: str | None = None,
+        judgment_id: str | None = None,
+        round_no: int | None = None,
+        slot_no: int | None = None,
+    ) -> tuple[bytes, dict[str, Any]]:
+        """Read original evidence bytes by acceptance number and selector."""
+        return self.qc.read_acceptance_bytes(
+            acceptance_id,
+            evidence_id=evidence_id,
+            judgment_id=judgment_id,
+            round_no=round_no,
+            slot_no=slot_no,
+        )
+
+    def read_qc_evidence(
+        self, order_id: str, round_no: int, slot_no: int
+    ) -> tuple[bytes, dict[str, Any]]:
+        return self.qc.read_order_evidence(order_id, round_no, slot_no)
+
+    def recover_qc(self) -> dict[str, Any]:
+        """Reconcile QC tickets/evidence and sweep unfinished leftovers."""
+        return self.qc.recover()
 
     # ------------------------------------------------------------------
     # Diagnostics / test support

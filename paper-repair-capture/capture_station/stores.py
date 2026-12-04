@@ -48,6 +48,16 @@ class Layout:
     gc_records: Path = field(default=None)  # type: ignore[assignment]
     locks: Path = field(default=None)  # type: ignore[assignment]
 
+    # Dual-review quality-inspection side (all under the ticket root, so QC
+    # evidence is independent of the photo archive and survives archive GC).
+    qc_root: Path = field(default=None)  # type: ignore[assignment]
+    qc_orders: Path = field(default=None)  # type: ignore[assignment]
+    qc_batches: Path = field(default=None)  # type: ignore[assignment]
+    qc_acceptances: Path = field(default=None)  # type: ignore[assignment]
+    qc_evidence: Path = field(default=None)  # type: ignore[assignment]
+    qc_staging: Path = field(default=None)  # type: ignore[assignment]
+    qc_locks: Path = field(default=None)  # type: ignore[assignment]
+
     def __post_init__(self) -> None:
         archive = Path(self.archive_root)
         ticket = Path(self.ticket_root)
@@ -66,6 +76,13 @@ class Layout:
         object.__setattr__(self, "withdrawals", ticket / "withdrawals")
         object.__setattr__(self, "gc_records", ticket / "gc")
         object.__setattr__(self, "locks", ticket / "locks")
+        object.__setattr__(self, "qc_root", ticket / "qc")
+        object.__setattr__(self, "qc_orders", ticket / "qc" / "orders")
+        object.__setattr__(self, "qc_batches", ticket / "qc" / "batches")
+        object.__setattr__(self, "qc_acceptances", ticket / "qc" / "acceptances")
+        object.__setattr__(self, "qc_evidence", ticket / "qc" / "evidence")
+        object.__setattr__(self, "qc_staging", ticket / "qc" / "evidence-staging")
+        object.__setattr__(self, "qc_locks", ticket / "qc" / "locks")
 
 
 def write_json(disk: Disk, path: str | Path, value: Mapping[str, Any]) -> None:
@@ -102,6 +119,13 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.withdrawals,
         layout.gc_records,
         layout.locks,
+        layout.qc_root,
+        layout.qc_orders,
+        layout.qc_batches,
+        layout.qc_acceptances,
+        layout.qc_evidence,
+        layout.qc_staging,
+        layout.qc_locks,
     ]
     for directory in directories:
         disk.mkdir(directory, parents=True, exist_ok=True)
@@ -115,6 +139,7 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
     disk.fsync_dir(layout.catalog_directories.parent)
     disk.fsync_dir(layout.staging)
     disk.fsync_dir(layout.groups)
+    disk.fsync_dir(layout.qc_root)
     for ticket_dir in (
         layout.operations,
         layout.repair_tickets,
@@ -123,6 +148,12 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.withdrawals,
         layout.gc_records,
         layout.locks,
+        layout.qc_orders,
+        layout.qc_batches,
+        layout.qc_acceptances,
+        layout.qc_evidence,
+        layout.qc_staging,
+        layout.qc_locks,
     ):
         disk.fsync_dir(ticket_dir)
 

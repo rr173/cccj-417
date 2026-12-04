@@ -42,3 +42,36 @@ class PowerLoss(CaptureStationError):
 
 class FaultInjectionError(CaptureStationError):
     """A fault plan or simulator scenario is invalid."""
+
+
+class QcError(CaptureStationError):
+    """Base class for the dual-review quality-inspection workflow."""
+
+
+class QcNotFoundError(QcError):
+    """A QC order, batch or acceptance document does not exist."""
+
+
+class QcStateError(QcError):
+    """A QC operation is not allowed in the order's current state.
+
+    Typical cases: releasing or mutating an already released order, advancing
+    to a version that is not higher, or failing the release gate.
+    """
+
+
+class QcValidationError(QcError, ValidationError):
+    """A QC request (reviewers, slots, items, mapping) is invalid."""
+
+
+class QcConflictError(QcError):
+    """A whole QC batch was rejected by an optimistic-concurrency check.
+
+    No judgment from the batch is applied.  ``conflicts`` lists every
+    detected problem (previous-judgment mismatch, stale offline round,
+    duplicate/unknown slot, ...).
+    """
+
+    def __init__(self, message: str, conflicts: list[dict] | None = None):
+        super().__init__(message)
+        self.conflicts = list(conflicts or [])
