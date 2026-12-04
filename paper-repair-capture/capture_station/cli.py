@@ -7,12 +7,13 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
-from .errors import HandoverError, QcError
+from .errors import HandoverError, MaterialsError, QcError
 from .fault_sim import run_all as run_fault_matrix
 from .faults import FaultController
 from .handover import ReceiptRequest, ShipmentRequest
+from .materials import RecallDispositionConfirmation
 from .model import PhotoInput, ReadCredential, SubmitRequest, json_dumps
 from .station import CaptureStation
 from .testing import deterministic_photo, test_bytes
@@ -131,6 +132,7 @@ def cmd_recover(args: argparse.Namespace) -> int:
     # copies; this sweeps interrupted leftovers and regenerates audit tickets.
     payload["qc_recovery"] = station.recover_qc()
     payload["handover_recovery"] = station.recover_handover()
+    payload["materials_recovery"] = station.recover_materials()
     print(json_dumps(payload, indent=2, sort_keys=True))
     return 0
 
@@ -600,6 +602,152 @@ def cmd_handover(args: argparse.Namespace) -> int:
         return 2
 
 
+# Material batches, treatment usage, recalls and disposition (材料批次召回)
+# ---------------------------------------------------------------------------
+
+def _materials_error_payload(exc: MaterialsError) -> dict[str, Any]:
+    payload: dict[str, Any] = {"error": {"type": type(exc).__name__, "message": str(exc)}}
+    reasons = getattr(exc, "reasons", None)
+    if reasons:
+        payload["error"]["reasons"] = reasons
+    return payload
+
+
+def _load_json_source(file_path: str | None, inline: str | None, what: str) -> Any:
+    if file_path:
+        return json.loads(Path(file_path).read_text(encoding="utf-8"))
+    if inline:
+        return json.loads(inline)
+    raise SystemExit(f"{what} input requires --file or --json")
+
+
+def _emit(payload: dict[str, Any], *, ok: bool = True, code: int = 0) -> int:
+    print(json_dumps(payload, indent=2, sort_keys=True))
+    return code if ok else 2
+
+
+def cmd_materials(args: argparse.Namespace) -> int:
+    station = CaptureStation(args.archive_dir, args.ticket_dir)
+    m = station.materials
+    command = args.materials_command
+    try:
+        if command in ("register", "batch-register"):
+            weight = args.weight_mg
+            if weight is None and args.weight_file:
+                data = json.loads(Path(args.weight_file).read_text(encoding="utf-8"))
+                weight = data.get("weight_mg") if isinstance(data, Mapping) else data
+            if weight is None:
+                raise SystemExit("batch registration requires --weight-mg or --weight-file")
+            out = m.register_batch(
+                args.batch, weight, material=args.material, note=args.note,
+                operation_id=args.op, registered_by=args.operator,
+            )
+            return _emit({"ok": True, **out})
+
+        if command == "balance":
+            return _emit({"ok": True, "batch": m.batch_balance(args.batch)})
+
+        if command == "batches":
+            batches = m.list_batches()
+            return _emit({"ok": True, "batches": batches, "count": len(batches)})
+
+        if command == "mix":
+            payload = _load_json_source(args.inputs_file, args.inputs_json, "mix inputs")
+            out = m.mix_batches(
+                payload, output_batch_id=args.output, material=args.material,
+                note=args.note, operator=args.operator, operation_id=args.op,
+            )
+            return _emit({"ok": True, **out})
+
+        if command == "record-usage":
+            payload = _load_json_source(args.usage_file, args.usage_json, "usage detail")
+            out = m.record_usage(
+                args.barcode, payload, treatment_id=args.treatment,
+                repair_id=args.repair, operator=args.operator,
+                operation_id=args.op, note=args.note,
+            )
+            return _emit({"ok": True, **out})
+
+        if command == "correct-usage":
+            payload = _load_json_source(args.usage_file, args.usage_json, "usage detail")
+            out = m.correct_usage(
+                args.treatment, args.expected_version, payload,
+                operator=args.operator, operation_id=args.op, note=args.note,
+            )
+            return _emit({"ok": True, **out})
+
+        if command == "treatment-show":
+            return _emit({"ok": True, "treatment": m.get_treatment(args.treatment)})
+
+        if command == "batch-lineage":
+            return _emit({"ok": True, "lineage": m.batch_lineage(args.batch)})
+
+        if command == "treatments":
+            treatments = m.list_treatments(barcode=args.barcode)
+            return _emit({"ok": True, "treatments": treatments, "count": len(treatments)})
+
+        if command == "volume-show":
+            return _emit({"ok": True, "volume": m.volume_material_view(args.barcode)})
+
+        if command == "recall-open":
+            out = m.open_recall(
+                args.batch, recall_id=args.recall, reason=args.reason,
+                opened_by=args.manager, operation_id=args.op,
+            )
+            return _emit({"ok": True, **out})
+
+        if command == "recall-show":
+            return _emit({"ok": True, "impact": m.recall_impact(args.recall)})
+
+        if command == "recalls":
+            recalls = m.list_recalls()
+            return _emit({"ok": True, "recalls": recalls, "count": len(recalls)})
+
+        if command == "recall-close":
+            return _emit({"ok": True, **m.close_recall(args.recall, operator=args.manager)})
+
+        if command == "confirm-disposition":
+            if args.payload_file or args.payload_json:
+                payload = _load_json_source(args.payload_file, args.payload_json, "confirmation")
+                if not isinstance(payload, Mapping):
+                    raise SystemExit("confirmation payload must be a JSON object")
+            else:
+                payload = {}
+            if args.recall:
+                payload.setdefault("recall_id", args.recall)
+            if args.barcode:
+                payload.setdefault("barcode", args.barcode)
+            if args.hit:
+                payload["hits"] = [
+                    {
+                        "treatment_id": item.rsplit("@", 1)[0],
+                        "version": int(item.rsplit("@", 1)[1]),
+                    }
+                    for item in args.hit
+                ]
+            if args.party:
+                payload.setdefault("party", args.party)
+            if args.op:
+                payload.setdefault("operation_id", args.op)
+            payload.setdefault("operator", args.operator)
+            if args.note:
+                payload.setdefault("note", args.note)
+            out = m.confirm_disposition(RecallDispositionConfirmation.coerce(payload))
+            return _emit({"ok": True, **out})
+
+        if command == "overview":
+            return _emit({"ok": True, "overview": m.overview()})
+
+        if command == "recover":
+            report = m.recover()
+            return _emit({"ok": report["ok"], "recovery": report}, ok=report.get("ok", False))
+
+        raise SystemExit(f"unknown materials command {command!r}")
+    except MaterialsError as exc:
+        print(json_dumps(_materials_error_payload(exc), indent=2, sort_keys=True), file=sys.stderr)
+        return 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="capture-station",
@@ -763,6 +911,145 @@ def build_parser() -> argparse.ArgumentParser:
     p_qc_rec = qc_sub.add_parser("recover", help="reconcile QC tickets and sweep leftovers")
     _add_storage_args(p_qc_rec)
     p_qc_rec.set_defaults(func=cmd_qc)
+
+    # ------------------------------------------------------------------
+    # materials: adhesive batches, treatment usage, recalls and disposition
+    # ------------------------------------------------------------------
+    p_mat = sub.add_parser(
+        "materials", help="修复浆糊 batches, treatment usage, recall and disposition"
+    )
+    mat_sub = p_mat.add_subparsers(dest="materials_command", required=True)
+
+    # -- material batches -------------------------------------------------
+
+    p_mat_reg = mat_sub.add_parser(
+        "batch-register", aliases=["register"], help="登记领入的原料批号"
+    )
+    _add_storage_args(p_mat_reg)
+    p_mat_reg.add_argument("--batch", required=True, help="new batch id")
+    p_mat_add = p_mat_reg.add_mutually_exclusive_group(required=True)
+    p_mat_add.add_argument("--weight-mg", type=int, help="initial weight in integer milligrams")
+    p_mat_add.add_argument("--weight-file", help="JSON {'weight_mg': N}")
+    p_mat_reg.add_argument("--material")
+    p_mat_reg.add_argument("--note")
+    p_mat_reg.add_argument("--operator", default="studio-storekeeper")
+    p_mat_reg.add_argument("--op", help="stable operation id for idempotent replay")
+    p_mat_reg.set_defaults(func=cmd_materials, weight_mg=None)
+
+    p_mat_lin = mat_sub.add_parser(
+        "batch-lineage", help="show a batch's inputs, sources and downstream use"
+    )
+    _add_storage_args(p_mat_lin)
+    p_mat_lin.add_argument("--batch", required=True)
+    p_mat_lin.set_defaults(func=cmd_materials)
+
+    p_mat_bal = mat_sub.add_parser("balance", help="show one batch's current balance")
+    _add_storage_args(p_mat_bal)
+    p_mat_bal.add_argument("--batch", required=True)
+    p_mat_bal.set_defaults(func=cmd_materials)
+
+    p_mat_list = mat_sub.add_parser("batches", help="list all batches and balances")
+    _add_storage_args(p_mat_list)
+    p_mat_list.set_defaults(func=cmd_materials)
+
+    p_mat_mix = mat_sub.add_parser("mix", help="mix inputs into a brand-new batch")
+    _add_storage_args(p_mat_mix)
+    p_mat_mix.add_argument("--output", help="output batch id (generated if omitted)")
+    p_mat_mix.add_argument("--inputs-file", help="JSON list/{batch_id: amount_mg}")
+    p_mat_mix.add_argument("--inputs-json", help="inline JSON inputs")
+    p_mat_mix.add_argument("--material")
+    p_mat_mix.add_argument("--note")
+    p_mat_mix.add_argument("--operator", default="studio-mixer")
+    p_mat_mix.add_argument("--op")
+    p_mat_mix.set_defaults(func=cmd_materials)
+
+    p_mat_rec = mat_sub.add_parser("record-usage", help="record one treatment's usage detail")
+    _add_storage_args(p_mat_rec)
+    p_mat_rec.add_argument("--barcode", required=True)
+    p_mat_rec.add_argument("--treatment", help="treatment id (generated if omitted)")
+    p_mat_rec.add_argument("--repair")
+    p_mat_rec.add_argument("--usage-file", help="JSON list/{batch_id: amount_mg}")
+    p_mat_rec.add_argument("--usage-json", help="inline JSON usage")
+    p_mat_rec.add_argument("--note")
+    p_mat_rec.add_argument("--operator", default="restoration-operator")
+    p_mat_rec.add_argument("--op")
+    p_mat_rec.set_defaults(func=cmd_materials)
+
+    p_mat_cor = mat_sub.add_parser("correct-usage", help="replace a treatment's current usage detail")
+    _add_storage_args(p_mat_cor)
+    p_mat_cor.add_argument("--treatment", required=True)
+    p_mat_cor.add_argument("--expected-version", type=int, required=True)
+    p_mat_cor.add_argument("--usage-file")
+    p_mat_cor.add_argument("--usage-json")
+    p_mat_cor.add_argument("--note")
+    p_mat_cor.add_argument("--operator", default="restoration-operator")
+    p_mat_cor.add_argument("--op")
+    p_mat_cor.set_defaults(func=cmd_materials)
+
+    p_mat_trt = mat_sub.add_parser("treatment-show", help="show a treatment and its versions")
+    _add_storage_args(p_mat_trt)
+    p_mat_trt.add_argument("--treatment", required=True)
+    p_mat_trt.set_defaults(func=cmd_materials)
+
+    p_mat_trts = mat_sub.add_parser("treatments", help="list treatments (optionally by barcode)")
+    _add_storage_args(p_mat_trts)
+    p_mat_trts.add_argument("--barcode")
+    p_mat_trts.set_defaults(func=cmd_materials)
+
+    p_mat_vol = mat_sub.add_parser("volume-show", help="one volume's current usage and open recall hits")
+    _add_storage_args(p_mat_vol)
+    p_mat_vol.add_argument("--barcode", required=True)
+    p_mat_vol.set_defaults(func=cmd_materials)
+
+    p_mat_ro = mat_sub.add_parser("recall-open", help="open a recall on any registered batch")
+    _add_storage_args(p_mat_ro)
+    p_mat_ro.add_argument("--batch", required=True)
+    p_mat_ro.add_argument("--recall", help="recall id (generated if omitted)")
+    p_mat_ro.add_argument("--reason")
+    p_mat_ro.add_argument("--manager", default="studio-manager", help="responsible manager id")
+    p_mat_ro.add_argument("--op")
+    p_mat_ro.set_defaults(func=cmd_materials)
+
+    p_mat_rs = mat_sub.add_parser("recall-show", help="affected volumes, paths, custody and dispositions")
+    _add_storage_args(p_mat_rs)
+    p_mat_rs.add_argument("--recall", required=True)
+    p_mat_rs.set_defaults(func=cmd_materials)
+
+    p_mat_rl = mat_sub.add_parser("recalls", help="list recalls")
+    _add_storage_args(p_mat_rl)
+    p_mat_rl.set_defaults(func=cmd_materials)
+
+    p_mat_rc = mat_sub.add_parser("recall-close", help="close a recall")
+    _add_storage_args(p_mat_rc)
+    p_mat_rc.add_argument("--recall", required=True)
+    p_mat_rc.add_argument("--manager", default="studio-manager")
+    p_mat_rc.set_defaults(func=cmd_materials)
+
+    p_mat_cd = mat_sub.add_parser(
+        "confirm-disposition", help="custodian confirms one recall's disposition for a volume"
+    )
+    _add_storage_args(p_mat_cd)
+    p_mat_cd.add_argument("--recall")
+    p_mat_cd.add_argument("--barcode")
+    p_mat_cd.add_argument(
+        "--hit", action="append",
+        help="one checked hit as treatment_id@version; repeat for every current hit",
+    )
+    p_mat_cd.add_argument("--party", help="confirming party (defaults to current custodian)")
+    p_mat_cd.add_argument("--operator", default="local-entry")
+    p_mat_cd.add_argument("--note")
+    p_mat_cd.add_argument("--op")
+    p_mat_cd.add_argument("--payload-file")
+    p_mat_cd.add_argument("--payload-json")
+    p_mat_cd.set_defaults(func=cmd_materials)
+
+    p_mat_ov = mat_sub.add_parser("overview", help="counts, open recalls and pending dispositions")
+    _add_storage_args(p_mat_ov)
+    p_mat_ov.set_defaults(func=cmd_materials)
+
+    p_mat_recov = mat_sub.add_parser("recover", help="validate the material ledger after restart")
+    _add_storage_args(p_mat_recov)
+    p_mat_recov.set_defaults(func=cmd_materials)
 
     # ------------------------------------------------------------------
     # handover: physical paper volumes, boxes, seals, waybills and receipt

@@ -50,6 +50,18 @@ class ScriptIntegrationTests(unittest.TestCase):
             self.assertIn('"ok": true', proc.stdout)
             self.assertIn("crashed worker returncode=42", proc.stdout)
 
+    def test_materials_recall_workflow_script(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="capture-script-materials-") as tmp:
+            proc = self.run_script(
+                "materials_recall_check.py",
+                "--root",
+                str(Path(tmp) / "root"),
+                timeout=300,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn('"ok": true', proc.stdout)
+            self.assertIn("all 37 checks passed", proc.stderr)
+
     def test_fast_path_script_with_small_decoy_pool(self) -> None:
         with tempfile.TemporaryDirectory(prefix="capture-script-fast-") as tmp:
             proc = self.run_script(

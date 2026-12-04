@@ -118,3 +118,40 @@ class HandoverRejectionError(HandoverError):
     def __init__(self, message: str, reasons: list[dict] | None = None):
         super().__init__(message)
         self.reasons = list(reasons or [])
+
+
+class MaterialsError(CaptureStationError):
+    """Base class for material batch accounting and recall quarantine."""
+
+
+class MaterialsValidationError(MaterialsError, ValidationError):
+    """A material request (ids, weights, usage rows) is malformed."""
+
+
+class MaterialsNotFoundError(MaterialsError):
+    """A batch, treatment, recall or barcode does not exist."""
+
+
+class MaterialsConflictError(MaterialsError):
+    """An idempotency/uniqueness/version conflict.
+
+    The same operation number was reused with different content, a batch or
+    treatment id was reused, or a correction named a stale expected version.
+    """
+
+
+class MaterialsStateError(MaterialsError):
+    """The recall/disposition transition is illegal in the current state."""
+
+
+class MaterialsRejectionError(MaterialsError):
+    """A mix, usage recording/correction or confirmation failed as a whole.
+
+    Nothing was persisted.  ``reasons`` lists every detected accounting
+    problem with a stable ``code`` (unknown_batch, insufficient_balance,
+    missing_hit, stale_hit, duplicate_batch, ...).
+    """
+
+    def __init__(self, message: str, reasons: list[dict] | None = None):
+        super().__init__(message)
+        self.reasons = list(reasons or [])

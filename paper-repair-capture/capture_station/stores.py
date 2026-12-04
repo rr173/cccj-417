@@ -70,6 +70,15 @@ class Layout:
     handover_operations: Path = field(default=None)  # type: ignore[assignment]
     handover_locks: Path = field(default=None)  # type: ignore[assignment]
 
+    # Material batches, usages/treatments and recall quarantine.  Everything
+    # lives in one atomically replaced ledger JSON under the ticket root: a
+    # mix/correction touches several batches plus a treatment aggregate, and
+    # one-file replacement gives the whole accounting change crash atomicity
+    # without a database.
+    materials_root: Path = field(default=None)  # type: ignore[assignment]
+    material_ledger: Path = field(default=None)  # type: ignore[assignment]
+    material_locks: Path = field(default=None)  # type: ignore[assignment]
+
     def __post_init__(self) -> None:
         archive = Path(self.archive_root)
         ticket = Path(self.ticket_root)
@@ -103,6 +112,9 @@ class Layout:
         object.__setattr__(self, "handover_waybills", ticket / "handover" / "waybills")
         object.__setattr__(self, "handover_operations", ticket / "handover" / "operations")
         object.__setattr__(self, "handover_locks", ticket / "handover" / "locks")
+        object.__setattr__(self, "materials_root", ticket / "materials")
+        object.__setattr__(self, "material_ledger", ticket / "materials" / "ledger.json")
+        object.__setattr__(self, "material_locks", ticket / "materials" / "locks")
 
 
 def write_json(disk: Disk, path: str | Path, value: Mapping[str, Any]) -> None:
@@ -154,6 +166,8 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.handover_waybills,
         layout.handover_operations,
         layout.handover_locks,
+        layout.materials_root,
+        layout.material_locks,
     ]
     for directory in directories:
         disk.mkdir(directory, parents=True, exist_ok=True)
@@ -169,6 +183,7 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
     disk.fsync_dir(layout.groups)
     disk.fsync_dir(layout.qc_root)
     disk.fsync_dir(layout.handover_root)
+    disk.fsync_dir(layout.materials_root)
     for ticket_dir in (
         layout.operations,
         layout.repair_tickets,
@@ -190,6 +205,8 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.handover_waybills,
         layout.handover_operations,
         layout.handover_locks,
+        layout.materials_root,
+        layout.material_locks,
     ):
         disk.fsync_dir(ticket_dir)
 

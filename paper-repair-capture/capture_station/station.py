@@ -51,6 +51,7 @@ from .model import (
 from .reader import Reader
 from .qc import BatchItem, QcService, SlotAssignment
 from .handover import HandoverService
+from .materials import MaterialsService, RecallDispositionConfirmation
 from .stores import (
     CatalogStore,
     Layout,
@@ -124,6 +125,10 @@ class CaptureStation:
         # Physical paper handover (barcodes, boxes, seals, waybills, receipt).
         # It references QC acceptance numbers but never manages photo evidence.
         self.handover = HandoverService(self)
+        # Material batches, per-volume treatment usage and recall quarantine.
+        # The ship gate in HandoverService reads this ledger under the same
+        # critical section as its custody commit.
+        self.materials = MaterialsService(self)
 
     # ------------------------------------------------------------------
     # Submission / idempotency
@@ -866,6 +871,52 @@ class CaptureStation:
     def recover_handover(self) -> dict[str, Any]:
         """Reconcile handover tickets and rebuild missing op ledgers."""
         return self.handover.recover()
+
+    # ------------------------------------------------------------------
+    # Material batches, treatment usage and recall quarantine delegation
+    # ------------------------------------------------------------------
+
+    def register_material_batch(self, batch_id, weight_mg, **kwargs):
+        return self.materials.register_batch(batch_id, weight_mg, **kwargs)
+
+    def material_batch(self, batch_id):
+        return self.materials.batch_balance(batch_id)
+
+    def list_material_batches(self):
+        return self.materials.list_batches()
+
+    def mix_material_batches(self, inputs, **kwargs):
+        return self.materials.mix_batches(inputs, **kwargs)
+
+    def record_material_usage(self, barcode, usage, **kwargs):
+        return self.materials.record_usage(barcode, usage, **kwargs)
+
+    def correct_material_usage(self, treatment_id, expected_version, usage, **kwargs):
+        return self.materials.correct_usage(
+            treatment_id, expected_version, usage, **kwargs
+        )
+
+    def get_material_treatment(self, treatment_id, **kwargs):
+        return self.materials.get_treatment(treatment_id, **kwargs)
+
+    def material_batch_lineage(self, batch_id):
+        return self.materials.batch_lineage(batch_id)
+
+    def open_material_recall(self, batch_id, **kwargs):
+        return self.materials.open_recall(batch_id, **kwargs)
+
+    def material_recall_impact(self, recall_id):
+        return self.materials.recall_impact(recall_id)
+
+    def confirm_material_disposition(self, confirmation):
+        return self.materials.confirm_disposition(confirmation)
+
+    def volume_material_status(self, barcode):
+        return self.materials.volume_material_view(barcode)
+
+    def recover_materials(self) -> dict[str, Any]:
+        """Validate the material ledger and sweep atomic-write leftovers."""
+        return self.materials.recover()
 
     # ------------------------------------------------------------------
     # Diagnostics / test support

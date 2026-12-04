@@ -1,0 +1,71 @@
+{
+  "acceptance_id": "ACC-QC-MAT",
+  "assertions": {
+    "acceptance_bootstrapped": true,
+    "bad_mix_rejected_whole": true,
+    "confirmed_again_after_correction": true,
+    "contact_follows_actual_custodian": true,
+    "correction_keeps_history_and_rebills": true,
+    "correction_removes_one_recall_hit": true,
+    "in_transit_hit_uses_current_custodian": true,
+    "incomplete_confirmation_rejected": true,
+    "independent_recall_stays_pending": true,
+    "late_correction_blocks_ship_again": true,
+    "library_confirms_after_receipt": true,
+    "materials_overview_counts": true,
+    "mix_conserves_weight": true,
+    "nested_mix_sources_transitive": true,
+    "no_current_hit_confirmation_rejected": true,
+    "one_recall_confirmed": true,
+    "operation_conflict_rejected": true,
+    "operation_replay_returns_receipt": true,
+    "partial_draws_leave_remainder": true,
+    "race_recall_then_ship_rejected": true,
+    "raw_batches_registered": true,
+    "recall_follows_corrected_facts": true,
+    "recall_lists_current_hits_with_paths": true,
+    "recall_reopens_on_new_version": true,
+    "recalls_opened": true,
+    "receipt_unchanged_by_recall": true,
+    "restart_impact_view_ok": true,
+    "restart_recover_reports_materials": true,
+    "restart_replays_confirmation_receipt": true,
+    "ship_gate_blocks_pending_recall": true,
+    "ship_gate_changed_no_custody": true,
+    "ship_gate_opens_after_confirmation": true,
+    "stale_correction_rejected": true,
+    "stale_hit_confirmation_rejected": true,
+    "treatment_usage_recorded": true,
+    "two_current_hits_for_bk2": true,
+    "wrong_party_confirmation_rejected": true
+  },
+  "batches": [
+    "RAW-2026-A",
+    "RAW-2026-B",
+    "MIX-2026-01",
+    "MIX-2026-02"
+  ],
+  "materials_overview": {
+    "batches": 4,
+    "open_recalls": [
+      "RCL-MIX-1",
+      "RCL-RACE",
+      "RCL-RAW-A"
+    ],
+    "pending_dispositions": 5,
+    "recalls": 3,
+    "sequence": 22,
+    "treatments": 5
+  },
+  "ok": true,
+  "recalls": [
+    "RCL-RAW-A",
+    "RCL-MIX-1",
+    "RCL-RACE"
+  ],
+  "root": "runtime/materials-recall",
+  "waybills": [
+    "WB-MAT-1",
+    "WB-MAT-3"
+  ]
+}

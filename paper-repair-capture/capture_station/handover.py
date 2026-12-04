@@ -182,6 +182,7 @@ CODE_MISSING_ACCEPTANCE = "missing_acceptance"
 CODE_EXTRA_ACCEPTANCE = "extra_acceptance"
 CODE_BATCH_OVERLAP = "batch_scope_overlap"
 CODE_IDEMPOTENCY_CONFLICT = "idempotency_conflict"
+CODE_RECALL_PENDING = "recall_pending"
 
 
 def normalize_role(value: Any) -> str:
@@ -466,6 +467,21 @@ class HandoverService:
         # processes.  The lock file is shared via flock(2).
         with self.disk.lock(self.layout.handover_locks / "handover-global.lock"):
             yield
+
+    @contextmanager
+    def _recall_transaction(self) -> Iterator[None]:
+        """Shipment/disposition transaction ordered material -> handover.
+
+        A new shipment must be checked against the material ledger and its
+        recall quarantine in the same critical section as the custody
+        commit, so a disposition confirmation or usage correction can never
+        interleave between the gate check and the waybill write.  The
+        material lock is always taken before the handover lock; the
+        materials service only ever takes the material lock on its own.
+        """
+        with self.disk.lock(self.layout.material_locks / "materials-global.lock"):
+            with self.disk.lock(self.layout.handover_locks / "handover-global.lock"):
+                yield
 
     def _load(self, path) -> dict[str, Any] | None:
         return read_json(self.disk, path)
@@ -1371,7 +1387,10 @@ class HandoverService:
         req = ShipmentRequest.coerce(request)
         fp = req.fingerprint()
 
-        with self._transaction():
+        with self._recall_transaction():
+            # The material ledger is read under the same critical section as
+            # the custody commit (see _recall_transaction).
+            material_ledger = self.station.materials._load_ledger()
             existing_op = self._load_operation(req.operation_id)
             if existing_op is not None:
                 if existing_op.get("kind") != "shipment":
@@ -1621,6 +1640,31 @@ class HandoverService:
                                 "package_id": node["package_id"],
                             }
                         )
+
+            # Recall gate: none of the volumes may still carry an
+            # unconfirmed hit under any open recall.  The rejection names both
+            # the barcode and every blocking recall id in one batch.
+            for barcode in sorted(shipped_barcodes):
+                blockers = self.station.materials._blockers_from_ledger(
+                    material_ledger, barcode
+                )
+                for blocker in blockers:
+                    reasons.append(
+                        {
+                            "code": CODE_RECALL_PENDING,
+                            "message": f"volume {barcode!r} has an unconfirmed recall hit "
+                            f"for recall {blocker['recall_id']!r} (batch {blocker['batch_id']!r}); "
+                            "confirm its disposition before shipping again",
+                            "barcode": barcode,
+                            "recall_id": blocker["recall_id"],
+                            "recalled_batch_id": blocker["batch_id"],
+                            "hits": blocker["hits"],
+                            "recall_ids": sorted(
+                                b["recall_id"]
+                                for b in blockers
+                            ),
+                        }
+                    )
 
             if reasons:
                 raise HandoverRejectionError(

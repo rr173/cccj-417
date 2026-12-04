@@ -70,6 +70,35 @@ for key in required:
 print("handover workflow report ok:", len(report["assertions"]), "checks; waybills", report["waybills"])
 PY
 
+echo "==> Material batch/usage recall workflow (mix/correct/recall/confirm/gate/race/restart)"
+rm -rf runtime/materials-recall
+python3 scripts/materials_recall_check.py --root runtime/materials-recall > runtime/materials-recall-report.json
+python3 - <<'PYCHECK'
+import json
+report = json.load(open("runtime/materials-recall-report.json", encoding="utf-8"))
+assert report["ok"] is True, report
+required = [
+    "mix_conserves_weight",
+    "nested_mix_sources_transitive",
+    "bad_mix_rejected_whole",
+    "recall_lists_current_hits_with_paths",
+    "recall_follows_corrected_facts",
+    "incomplete_confirmation_rejected",
+    "independent_recall_stays_pending",
+    "ship_gate_blocks_pending_recall",
+    "ship_gate_changed_no_custody",
+    "ship_gate_opens_after_confirmation",
+    "late_correction_blocks_ship_again",
+    "contact_follows_actual_custodian",
+    "receipt_unchanged_by_recall",
+    "restart_impact_view_ok",
+    "restart_replays_confirmation_receipt",
+]
+for key in required:
+    assert report["assertions"].get(key) is True, (key, report["assertions"])
+print("materials recall report ok:", len(report["assertions"]), "checks; recalls", report["recalls"])
+PYCHECK
+
 echo
 echo "All standard checks passed."
 echo "Optional 100,000-file real-disk fast-path proof:"

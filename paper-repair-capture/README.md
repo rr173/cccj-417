@@ -30,6 +30,19 @@
   验收单（含最终对应关系、历次整改/闭合所依据的判定与照片坐标、证据索引），
   可凭验收单编号读取各轮证据原字节。QC 证据在票据目录下独立保存副本，
   不申请读租约、不阻止撤下/回收；原组被 GC 删除后质检证据仍完整可读。
+- 在同一本地入口上新增**修复浆糊批次与召回（Materials/Recall）**：整毫克
+  领入原料批号并可查结存；混配从一个或多个现有批号扣减指定重量、产生全新
+  批号且成品重量恰等于投入总量，部分取用保留余量；每份混配都登记全部投入
+  批及其来源闭包，余量耗尽后仍可追溯；工作人员为一个已登记条码补录实际处理
+  （用料批号与各自耗用量），可按处理编号与预期当前版本更正整份明细，只冲回
+  现行版本的耗用并替换，旧版本留档、只有现行版本作为实际用料依据，任何
+  混配/补录/更正记账失败整笔拒绝；负责人可对任一已登记批号开召回，按现行
+  事实列出命中的纸本、处理编号/版本、从召回批到实际用料批的路径、当前保管方
+  （含联系人）、在途运单与逐命中处置状态；馆方/工作室按召回编号确认一册已
+  处置时须提交全部命中版本，少一项、已过时或无命中即拒绝并保留处置记录，新
+  的补录/更正带来未确认版本时该册重新待处置、其他已确认命中仍有效，各宗召回
+  独立核对，任一未确认即拦下原交运入口的下一次发运（一并报出条码与召回编号，
+  不改写已签发运单/验收单/交运回执）。
 - 在同一本地入口上新增**实体纸本交接服务（Handover）**，用
   `python3 -m capture_station.cli handover ...` 模拟**工作室 / 承运人 /
   接收馆**三个角色：每册登记唯一条码、当前保管方与修补编号；纸本可装入
@@ -89,6 +102,9 @@
     waybills/<waybill-id>.json      # 运单：发运快照（包装树/封签/逐册验收单）+ 拆封与点收记录
     operations/<op-id>.json          # 交运/点收操作编号的幂等台账与当时结果
     locks/handover-global.lock       # 跨进程全局事务锁
+  materials/                         # 修复浆糊批次、实际用料与召回（单一原子台账）
+    ledger.json                      # 批次/处理版本/召回/处置/操作幂等（一次 replace 提交）
+    locks/materials-global.lock      # 跨进程材料事务锁
 ```
 
 代码默认不创建数据库。所有提交事实都是 JSON 文件或不可变照片目录；原子性来自
@@ -99,10 +115,12 @@
 在项目根目录（本文件所在目录）执行：
 
 ```bash
-# 89 个单元/集成测试，约 52 秒；覆盖拍摄协议、租约/GC、12 断电点、
-# 双人质检（含真实子进程 QC 全流程与 8 线程跨 Station 并发合入），
-# 以及实体纸本交接（包装/封签/交运闸门/点收规则/暂停随册/幂等/重启/
-# 跨线程同册竞争），另有内存磁盘上的 10 万无关文件快路径测试
+# 109 个单元/集成测试，约 85 秒；覆盖拍摄协议、租约/GC、12 断电点、
+# 双人质检（含真实子进程 QC 全流程与 8 线程跨 Station 并发合入）、
+# 实体纸本交接（包装/封签/交运闸门/点收规则/暂停随册/幂等/重启/
+# 跨线程同册竞争）以及修复浆糊批次/处理版本/召回隔离（整数记账/
+# 更正重算/完整核对/发运拦截/重启/并发），另有内存磁盘上的 10 万无关
+# 文件快路径测试
 python3 -m unittest discover -s tests -v
 
 # 12 个断电点矩阵 + 已回包修补重启 + 租约/撤下/释放/GC 全场景
@@ -120,6 +138,13 @@ python3 scripts/qc_workflow_check.py --root runtime/qc-workflow
 # QC 验收结论与证据不受影响。24 项断言全部通过并打印 JSON 报告
 python3 scripts/handover_workflow_check.py --root runtime/handover-workflow
 
+# 真实子进程（每个材料动作一个 CLI 进程）跑完全业务：领入/混配/部分取用/
+# 余量用尽追溯、补录与更正、两宗召回、命中路径与保管方联系人、完整核对与
+# 旧版本确认拒绝、独立召回、交运入口拦截条码+召回编号、确认后放行、
+# 更正后重新待处置、承运/点收不改写原运单、重启重取回执、并发召回与发运
+# 可对应完整办理次序。37 项断言全部通过并打印 JSON 报告
+python3 scripts/materials_recall_check.py --root runtime/materials-recall
+
 # 两个真实进程并发提交两个不相交修补
 python3 scripts/concurrency_check.py \
   --rounds 1 --photos-per-page 20 --size 32
@@ -134,12 +159,14 @@ python3 scripts/fast_path_check.py \
 
 最近一次完整验证结果已保存在：
 
-- `docs/unittest.log`：`Ran 17 tests ... OK`
+- `docs/unittest.log`：`Ran 109 tests ... OK`
 - `docs/fault-matrix-report.json`：`12/12 crash points passed`，
   `acknowledged reboot=true`，`lease/gc scenario=true`
 - `docs/fast-path-100k-report.json`：100,000 个诱饵文件创建后，恢复仅列出
   `ticket-files/operations`、`ticket-files/leases`、`ticket-files/withdrawals`
   三个票据目录，`decoy_listing_hits=[]`；恢复耗时约 `0.006s`。
+- `docs/materials-recall-report.json`：37 项断言全部通过的多进程材料召回
+  工作流报告（含混配守恒、更正重算、完整核对、发运闸门、并发与重启）。
 
 ## 编程接口示例
 
@@ -589,6 +616,143 @@ python3 -m capture_station.cli handover recover     $A
   约 13 秒、25 项断言的真实多进程三角色全流程（含两进程抢运同册与
   QC 结论不变校验），stdout 打印 JSON 报告；`./run_checks.sh` 会自动执行
   并校验关键断言。
+
+## 修复浆糊批次与召回（Materials / Recall）
+
+在拍摄台、QC 验收单和实体交接之上新增
+`capture_station.materials.MaterialsService`（`station.materials`）与
+`python3 -m capture_station.cli materials ...` 本地入口。它管理**浆糊批次
+记账、纸本实际用料（处理）版本与召回隔离**，并只在交运闸门处读取自己的
+结果；照片验收、包装/封签/运单/点收仍归原服务。全部材料事实保存在
+`<ticket-root>/materials/ledger.json` 一个文档里：混配/更正会同时改动多个
+批号与一个处理聚合，单文档原子替换即让整笔记账具备崩溃原子性；所有材料
+变更及“处置确认 + 交运/点收”共用的临界区由一把跨进程 `flock`
+（`materials/locks/materials-global.lock`；交运闸门按材料→交接顺序取锁）串行化。
+
+### 语义要点
+
+- **整数毫克与结存**：`register_batch` 只接受正整数毫克；`batch_balance`
+  返回当前结存（= 领入/产出总量 − 已扣减总量）。
+- **混配守恒**：`mix_batches` 从若干现有批号各扣减指定重量，生成全新
+  批号，成品重量恰等于投入总量；任一未知批号或余额不足整笔拒绝且不扣
+  任何批号。只取用一部分时余量保留；混合批的 `sources` 是全部投入批
+  来源的传递闭包（含自身），所以原料余量耗尽后仍能追溯到它。
+- **实际处理版本**：`record_usage(barcode, [(batch, mg)...])` 为已登记
+  条码补录一次实际处理，生成 `treatment_id` 与 v1；现行版本是唯一实际
+  用料依据，历史版本永久可查。`correct_usage(treatment_id,
+  expected_version, usage)` 必须与现行版本一致；整份明细替换：先冲回现行
+  版本的耗用再记本次耗用，任一余额为负则整笔拒绝、版本与结存都不变。
+  混配、补录、更正的任一步无法完整记账都整笔拒绝。
+- **召回查询**：`open_recall(batch_id)` 可针对任一已登记批号开启；`recall_impact`
+  按**现行**处理版本列出命中纸本，每个命中给出 `treatment_id`、`version`、
+  至少一条 `batch → ... → 实际用料批` 的 `paths`，并显示当前保管方及
+  其联系人、在途运单（如有）与逐命中及整册处置状态（`pending`/`confirmed`）。
+  历史发运/已点收纸本同样纳入，联系人随当前保管方变化。
+- **开具召回后的录料**：补录/更正照常受理；命中按更正后的现行事实重算，
+  旧命中消失、新命中出现，均不影响已签发运单/验收单/交运回执。
+- **处置确认**：`confirm_disposition` 只允许当前由馆方或工作室实际保管、
+  且无待点收运单的纸本；必须提交该召回下该册**全部**现行命中
+  `(treatment_id, version)`。少一项、已过时或当前无命中都整笔拒绝且不
+  记处置。确认后新补录/更正带来的未确认版本使该册重新 `pending`，其他
+  已确认且仍命中的版本继续有效；每宗召回单独核对。`volume_material_view`
+  汇总一册的现行处理、各召回状态与待处置召回编号。
+- **发运闸门**：原 `handover ship` 在同一临界区内按材料台账检查要发的每
+  一册；任一宗开启中的召回还有未确认命中就整批拒绝，`reasons` 中每条
+  `recall_pending` 同时给出 `barcode`、`recall_id` 与命中明细。已签发运单
+  与点收流程不变，承运人仍按原流程交付。
+- **幂等与重启**：`register_batch`/`mix_batches`/`record_usage`/
+  `correct_usage`/`open_recall`/`confirm_disposition` 都接受稳定
+  `operation_id`，同号同内容重送返回当时回包，同号改内容拒绝；重启后
+  `recover_materials()`（标准 `recover` 也会附带执行）清理原子写临时文件
+  并校验台账引用完整性。
+
+### Python 接口示例
+
+```python
+from capture_station import CaptureStation, RecallDispositionConfirmation
+
+station = CaptureStation("/mnt/archive", "/mnt/tickets")
+m = station.materials
+
+# 领入原料并混配（成品 = 投入总量；部分取用保留余量）
+m.register_batch("RAW-A", 1000, material="小麦淀粉浆糊")
+m.register_batch("RAW-B", 500)
+mixed = m.mix_batches({"RAW-A": 350, "RAW-B": 150}, output_batch_id="MIX-1")
+assert mixed["batch"]["balance_mg"] == 500
+assert m.batch_balance("RAW-A")["balance_mg"] == 650
+assert "RAW-A" in m.batch_balance("MIX-1")["sources"]
+
+# 为一个已登记条码补录实际处理，并按预期现行版本更正整份明细
+m.record_usage("BC-1", {"MIX-1": 20}, treatment_id="TRT-1", repair_id="R-1")
+corrected = m.correct_usage("TRT-1", 1, {"RAW-A": 30, "MIX-1": 5})
+assert corrected["treatment"]["current_version"] == 2
+assert len(m.get_treatment("TRT-1")["versions"]) == 2  # v1 仍可查
+
+# 开召回并查看现行命中、路径、保管方/联系人与在途运单
+recall = m.open_recall("RAW-A", recall_id="RCL-1", reason="原料受潮")
+impact = m.recall_impact("RCL-1")
+volume = impact["volumes"][0]
+assert volume["treatments"][0]["paths"][0][0] == "RAW-A"
+assert volume["contact"]["name"] and volume["status"] == "pending"
+
+# 保管方按召回编号确认该册全部命中（少一项/过时/无命中都拒绝）
+m.confirm_disposition(RecallDispositionConfirmation.coerce({
+    "recall_id": "RCL-1", "barcode": "BC-1",
+    "hits": [{"treatment_id": "TRT-1", "version": 2}],
+}))
+assert m.recall_impact("RCL-1")["pending_count"] == 0
+assert station.volume_material_status("BC-1")["has_pending_recall"] is False
+```
+
+`HandoverRejectionError.reasons` 的 `recall_pending` 原因带 `barcode`、
+`recall_id`、`recalled_batch_id`、`recall_ids` 与逐命中明细；材料业务
+拒绝统一是 `MaterialsRejectionError.reasons`（`unknown_batch`、
+`insufficient_balance`、`missing_hit`、`stale_hit`、`no_current_hit` 等
+稳定 `code`），同号改内容用 `MaterialsConflictError`，状态不允许用
+`MaterialsStateError`。
+
+### 材料命令行
+
+```bash
+ROOT=/tmp/paper-repair-materials
+A="--archive-dir $ROOT/archive --ticket-dir $ROOT/tickets"
+
+# 领入、结存、混配（inputs 文件为 {"batch_id": mg} 或 [{batch_id,amount_mg}]）
+python3 -m capture_station.cli materials batch-register $A   --batch RAW-A --weight-mg 1000 --material 小麦淀粉浆糊 --op MAT-RAW-A
+python3 -m capture_station.cli materials balance $A --batch RAW-A
+python3 -m capture_station.cli materials mix $A   --output MIX-1 --inputs-json '{"RAW-A": 350, "RAW-B": 150}' --op MAT-MIX-1
+python3 -m capture_station.cli materials batch-lineage $A --batch RAW-A
+
+# 补录/更正实际处理（usage 文件为 {"batch_id": mg} 或列表）
+python3 -m capture_station.cli materials record-usage $A   --barcode BC-1 --treatment TRT-1 --usage-json '{"MIX-1": 20}' --op MAT-USE-1
+python3 -m capture_station.cli materials correct-usage $A   --treatment TRT-1 --expected-version 1 --usage-json '{"RAW-A": 30, "MIX-1": 5}'
+python3 -m capture_station.cli materials treatment-show $A --treatment TRT-1
+python3 -m capture_station.cli materials volume-show $A --barcode BC-1
+
+# 开召回 / 查看现行命中 / 按召回编号确认处置（--hit 每条为 treatment_id@版本）
+python3 -m capture_station.cli materials recall-open $A   --batch RAW-A --recall RCL-1 --reason 原料受潮 --manager STUDIO-manager
+python3 -m capture_station.cli materials recall-show $A --recall RCL-1
+python3 -m capture_station.cli materials confirm-disposition $A   --recall RCL-1 --barcode BC-1 --hit TRT-1@2 --party STUDIO --op MAT-CONF-1
+python3 -m capture_station.cli materials overview $A
+python3 -m capture_station.cli materials recover $A
+```
+
+材料拒绝时 CLI 在 stderr 输出
+`{"error":{"type":"Materials...","message":...,"reasons":[...]}}` 并以退出
+码 2 结束。
+
+### 可复跑本地测试
+
+- `python3 -m unittest tests.test_materials -v`：19 个用例，覆盖整数毫克/
+  部分取用/混配守恒、未知批号与余额不足整笔拒绝、补录与按版本更正（旧版
+  本留档、越界更正整笔拒绝）、余量耗尽仍可追溯、召回现行命中/路径/保管方
+  联系人、召回后更正重算、完整核对与旧版本/无命中拒绝、重新待处置与仍有效
+  的已确认命中、两宗召回独立、交运闸门报条码+召回编号、馆方接收后确认、
+  幂等重送/改内容冲突、重启恢复、并发混配不出现负结存。
+- `python3 scripts/materials_recall_check.py --root runtime/materials-recall`：
+  约 14 秒、37 项断言的真实多进程全流程（每个材料动作一个 CLI 进程，含
+  并发召回/发运与重启重取回执），stdout 打印 JSON 报告；`./run_checks.sh`
+  会自动执行并校验关键断言。
 
 ## 断电顺序与故障模拟器
 
