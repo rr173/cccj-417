@@ -58,6 +58,18 @@ class Layout:
     qc_staging: Path = field(default=None)  # type: ignore[assignment]
     qc_locks: Path = field(default=None)  # type: ignore[assignment]
 
+    # Physical paper handover side (barcodes, boxes, seals, waybills and
+    # shipment/receipt operation ledgers).  Also entirely under the ticket
+    # root; it only references QC acceptance numbers, never copies evidence.
+    handover_root: Path = field(default=None)  # type: ignore[assignment]
+    handover_parties: Path = field(default=None)  # type: ignore[assignment]
+    handover_volumes: Path = field(default=None)  # type: ignore[assignment]
+    handover_packages: Path = field(default=None)  # type: ignore[assignment]
+    handover_seals: Path = field(default=None)  # type: ignore[assignment]
+    handover_waybills: Path = field(default=None)  # type: ignore[assignment]
+    handover_operations: Path = field(default=None)  # type: ignore[assignment]
+    handover_locks: Path = field(default=None)  # type: ignore[assignment]
+
     def __post_init__(self) -> None:
         archive = Path(self.archive_root)
         ticket = Path(self.ticket_root)
@@ -83,6 +95,14 @@ class Layout:
         object.__setattr__(self, "qc_evidence", ticket / "qc" / "evidence")
         object.__setattr__(self, "qc_staging", ticket / "qc" / "evidence-staging")
         object.__setattr__(self, "qc_locks", ticket / "qc" / "locks")
+        object.__setattr__(self, "handover_root", ticket / "handover")
+        object.__setattr__(self, "handover_parties", ticket / "handover" / "parties")
+        object.__setattr__(self, "handover_volumes", ticket / "handover" / "volumes")
+        object.__setattr__(self, "handover_packages", ticket / "handover" / "packages")
+        object.__setattr__(self, "handover_seals", ticket / "handover" / "seals")
+        object.__setattr__(self, "handover_waybills", ticket / "handover" / "waybills")
+        object.__setattr__(self, "handover_operations", ticket / "handover" / "operations")
+        object.__setattr__(self, "handover_locks", ticket / "handover" / "locks")
 
 
 def write_json(disk: Disk, path: str | Path, value: Mapping[str, Any]) -> None:
@@ -126,6 +146,14 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.qc_evidence,
         layout.qc_staging,
         layout.qc_locks,
+        layout.handover_root,
+        layout.handover_parties,
+        layout.handover_volumes,
+        layout.handover_packages,
+        layout.handover_seals,
+        layout.handover_waybills,
+        layout.handover_operations,
+        layout.handover_locks,
     ]
     for directory in directories:
         disk.mkdir(directory, parents=True, exist_ok=True)
@@ -140,6 +168,7 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
     disk.fsync_dir(layout.staging)
     disk.fsync_dir(layout.groups)
     disk.fsync_dir(layout.qc_root)
+    disk.fsync_dir(layout.handover_root)
     for ticket_dir in (
         layout.operations,
         layout.repair_tickets,
@@ -154,6 +183,13 @@ def ensure_layout(disk: Disk, layout: Layout) -> None:
         layout.qc_evidence,
         layout.qc_staging,
         layout.qc_locks,
+        layout.handover_parties,
+        layout.handover_volumes,
+        layout.handover_packages,
+        layout.handover_seals,
+        layout.handover_waybills,
+        layout.handover_operations,
+        layout.handover_locks,
     ):
         disk.fsync_dir(ticket_dir)
 

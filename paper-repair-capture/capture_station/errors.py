@@ -75,3 +75,46 @@ class QcConflictError(QcError):
     def __init__(self, message: str, conflicts: list[dict] | None = None):
         super().__init__(message)
         self.conflicts = list(conflicts or [])
+
+
+class HandoverError(CaptureStationError):
+    """Base class for the physical paper-volume handover workflow."""
+
+
+class HandoverValidationError(HandoverError, ValidationError):
+    """A handover request (ids, payload, scan shape) is invalid."""
+
+
+class HandoverNotFoundError(HandoverError):
+    """A barcode, package, seal, party, waybill or operation does not exist."""
+
+
+class HandoverStateError(HandoverError):
+    """A handover transition is illegal in the current state.
+
+    Examples: mutating a sealed package, packing a volume held by another
+    party, toggling suspension by a non-custodian, shipping a suspended
+    volume, or reusing a seal number.
+    """
+
+
+class HandoverConflictError(HandoverError):
+    """An idempotency/uniqueness conflict.
+
+    The same operation number was reused with different content, a unique
+    barcode/seal/package id was reused, or a volume is already committed to
+    another open shipment.
+    """
+
+
+class HandoverRejectionError(HandoverError):
+    """A shipment/receipt scan was rejected as a whole.
+
+    Nothing from the rejected batch is applied.  ``reasons`` lists every
+    detected business problem with a stable ``code`` (wrong_waybill,
+    wrong_seal, duplicate_receipt, not_exposed, suspended, ...).
+    """
+
+    def __init__(self, message: str, reasons: list[dict] | None = None):
+        super().__init__(message)
+        self.reasons = list(reasons or [])

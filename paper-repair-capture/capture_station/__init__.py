@@ -8,6 +8,12 @@ reference-counted reclamation.  Standard-library only.
 from .errors import (
     CaptureStationError,
     GroupNotReadableError,
+    HandoverConflictError,
+    HandoverError,
+    HandoverNotFoundError,
+    HandoverRejectionError,
+    HandoverStateError,
+    HandoverValidationError,
     LeaseError,
     OperationConflictError,
     QcConflictError,
@@ -21,6 +27,12 @@ from .errors import (
 )
 from .faults import ALL_CRASH_POINTS, FaultController, FaultPoints
 from .fs import LocalDisk, SimulatedPowerDisk
+from .handover import (
+    HandoverService,
+    ReceiptRequest,
+    Scan,
+    ShipmentRequest,
+)
 from .model import (
     MAX_PHOTOS_PER_SUBMISSION,
     PageDirectory,
@@ -39,6 +51,10 @@ __all__ = [
     "QcService",
     "SlotAssignment",
     "BatchItem",
+    "HandoverService",
+    "ShipmentRequest",
+    "ReceiptRequest",
+    "Scan",
     "LocalDisk",
     "SimulatedPowerDisk",
     "FaultController",
@@ -56,6 +72,12 @@ __all__ = [
     "QcStateError",
     "QcValidationError",
     "QcConflictError",
+    "HandoverError",
+    "HandoverValidationError",
+    "HandoverNotFoundError",
+    "HandoverStateError",
+    "HandoverConflictError",
+    "HandoverRejectionError",
     "MAX_PHOTOS_PER_SUBMISSION",
     "PhotoInput",
     "SubmitRequest",

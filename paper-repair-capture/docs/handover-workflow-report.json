@@ -1,0 +1,55 @@
+{
+  "acceptance_ids": {
+    "R-HO-A": "ACC-QC-HO-A",
+    "R-HO-B": "ACC-QC-HO-B",
+    "R-HO-C": "ACC-QC-HO-C",
+    "R-HO-D": "ACC-QC-HO-D"
+  },
+  "assertions": {
+    "acceptances_bootstrapped": true,
+    "carrier_suspends_in_transit": true,
+    "concurrent_race_one_winner": true,
+    "custody_moved_to_carrier": true,
+    "duplicate_whole_receipt_rejected": true,
+    "idempotent_replay_and_conflict": true,
+    "inner_inside_sealed_outer_rejected": true,
+    "inside_sealed_volume_rejected": true,
+    "later_receipt_completes_waybill": true,
+    "old_waybill_history_unchanged": true,
+    "outer_break_custody_unchanged": true,
+    "overview_counts": true,
+    "qc_acceptance_conclusion_unchanged": true,
+    "repack_reship_while_outstanding": true,
+    "restart_recover_reports_handover": true,
+    "restart_view_ok": true,
+    "sealed_inner_blocks_single_book": true,
+    "shipment_snapshot_recorded": true,
+    "suspended_volume_received_preserved": true,
+    "ten_volumes_registered": true,
+    "waybill_manifest_has_acceptances": true,
+    "whole_inner_received": true,
+    "whole_outer_received": true,
+    "wrong_seal_rejected": true,
+    "wrong_waybill_rejected": true
+  },
+  "ok": true,
+  "overview": {
+    "open_waybills": [
+      "WB-2026-002",
+      "WB-RACE-B"
+    ],
+    "operations": 7,
+    "packages": 7,
+    "parties": 5,
+    "seals": 7,
+    "suspended_volumes": 0,
+    "volumes": 10,
+    "waybills": 3
+  },
+  "root": "runtime/handover-workflow-final",
+  "waybills": [
+    "WB-2026-001",
+    "WB-2026-002",
+    "WB-RACE-B"
+  ]
+}

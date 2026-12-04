@@ -42,6 +42,34 @@ for key in required:
 print("qc workflow report ok:", report["acceptance_id"], report["evidence_entries"], "evidence entries")
 PY
 
+echo "==> Physical paper handover multi-role workflow (pack/seal/ship/suspend/receipt/race/restart)"
+rm -rf runtime/handover-workflow
+python3 scripts/handover_workflow_check.py --root runtime/handover-workflow > runtime/handover-workflow-report.json
+python3 - <<'PY'
+import json
+report = json.load(open("runtime/handover-workflow-report.json", encoding="utf-8"))
+assert report["ok"] is True, report
+required = [
+    "shipment_snapshot_recorded",
+    "wrong_waybill_rejected",
+    "wrong_seal_rejected",
+    "inside_sealed_volume_rejected",
+    "outer_break_custody_unchanged",
+    "whole_inner_received",
+    "suspended_volume_received_preserved",
+    "repack_reship_while_outstanding",
+    "old_waybill_history_unchanged",
+    "restart_view_ok",
+    "later_receipt_completes_waybill",
+    "concurrent_race_one_winner",
+    "idempotent_replay_and_conflict",
+    "qc_acceptance_conclusion_unchanged",
+]
+for key in required:
+    assert report["assertions"].get(key) is True, (key, report["assertions"])
+print("handover workflow report ok:", len(report["assertions"]), "checks; waybills", report["waybills"])
+PY
+
 echo
 echo "All standard checks passed."
 echo "Optional 100,000-file real-disk fast-path proof:"

@@ -50,6 +50,7 @@ from .model import (
 )
 from .reader import Reader
 from .qc import BatchItem, QcService, SlotAssignment
+from .handover import HandoverService
 from .stores import (
     CatalogStore,
     Layout,
@@ -120,6 +121,9 @@ class CaptureStation:
         # Dual-review QC workflow; it owns its own order/batch/acceptance
         # tickets and an independent copy of every round's evidence bytes.
         self.qc = QcService(self)
+        # Physical paper handover (barcodes, boxes, seals, waybills, receipt).
+        # It references QC acceptance numbers but never manages photo evidence.
+        self.handover = HandoverService(self)
 
     # ------------------------------------------------------------------
     # Submission / idempotency
@@ -858,6 +862,10 @@ class CaptureStation:
     def recover_qc(self) -> dict[str, Any]:
         """Reconcile QC tickets/evidence and sweep unfinished leftovers."""
         return self.qc.recover()
+
+    def recover_handover(self) -> dict[str, Any]:
+        """Reconcile handover tickets and rebuild missing op ledgers."""
+        return self.handover.recover()
 
     # ------------------------------------------------------------------
     # Diagnostics / test support

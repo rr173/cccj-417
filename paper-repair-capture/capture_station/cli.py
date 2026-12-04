@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any, Sequence
 
-from .errors import QcError
+from .errors import HandoverError, QcError
 from .fault_sim import run_all as run_fault_matrix
 from .faults import FaultController
+from .handover import ReceiptRequest, ShipmentRequest
 from .model import PhotoInput, ReadCredential, SubmitRequest, json_dumps
 from .station import CaptureStation
 from .testing import deterministic_photo, test_bytes
@@ -129,6 +130,7 @@ def cmd_recover(args: argparse.Namespace) -> int:
     # entry point.  QC facts are atomic JSON tickets plus private evidence
     # copies; this sweeps interrupted leftovers and regenerates audit tickets.
     payload["qc_recovery"] = station.recover_qc()
+    payload["handover_recovery"] = station.recover_handover()
     print(json_dumps(payload, indent=2, sort_keys=True))
     return 0
 
@@ -430,6 +432,174 @@ def cmd_qc(args: argparse.Namespace) -> int:
         return 2
 
 
+# ---------------------------------------------------------------------------
+# Physical paper handover (studio / carrier / receiving library local entry)
+# ---------------------------------------------------------------------------
+
+def _handover_error_payload(exc: HandoverError) -> dict[str, Any]:
+    payload: dict[str, Any] = {"error": {"type": type(exc).__name__, "message": str(exc)}}
+    reasons = getattr(exc, "reasons", None)
+    if reasons:
+        payload["error"]["reasons"] = reasons
+    return payload
+
+
+def cmd_handover(args: argparse.Namespace) -> int:
+    station = CaptureStation(args.archive_dir, args.ticket_dir)
+    h = station.handover
+    try:
+        command = args.handover_command
+
+        if command == "party-register":
+            out = h.register_party(args.party, args.role, args.name)
+            print(json_dumps({"ok": True, **out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "parties":
+            print(json_dumps({"ok": True, "parties": h.list_parties()}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "volume-register":
+            out = h.register_volume(
+                args.barcode, args.repair, args.custodian,
+                suspended=bool(args.suspended), reason=args.reason,
+            )
+            print(json_dumps({"ok": True, "volume": out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "volume-show":
+            print(json_dumps({"ok": True, "volume": h.volume_status(args.barcode)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "volumes":
+            suspended = None
+            if args.suspended:
+                suspended = True
+            elif args.unsuspended:
+                suspended = False
+            volumes = h.list_volumes(
+                repair_id=args.repair, custodian=args.custodian, suspended=suspended
+            )
+            print(json_dumps({"ok": True, "volumes": volumes, "count": len(volumes)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "suspend":
+            out = h.suspend_volume(args.barcode, actor=args.actor, reason=args.reason)
+            print(json_dumps({"ok": True, **out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "resume":
+            out = h.resume_volume(args.barcode, actor=args.actor, reason=args.reason)
+            print(json_dumps({"ok": True, **out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-create":
+            out = h.create_package(args.package, args.kind, custodian=args.custodian)
+            print(json_dumps({"ok": True, "package": out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-show":
+            print(json_dumps({"ok": True, "tree": h.package_tree(args.package)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "packages":
+            sealed_filter = True if args.sealed else False if args.unsealed else None
+            packages = h.list_packages(kind=args.kind, custodian=args.custodian,
+                                       sealed=sealed_filter)
+            print(json_dumps({"ok": True, "packages": packages, "count": len(packages)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-add-volume":
+            tree = h.add_volume_to_package(args.package, args.barcode, custodian=args.custodian)
+            print(json_dumps({"ok": True, "tree": tree}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-remove-volume":
+            tree = h.remove_volume_from_package(args.package, args.barcode, custodian=args.custodian)
+            print(json_dumps({"ok": True, "tree": tree}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-add-inner":
+            tree = h.add_inner_package(args.outer, args.inner, custodian=args.custodian)
+            print(json_dumps({"ok": True, "tree": tree}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "package-remove-inner":
+            tree = h.remove_inner_package(args.outer, args.inner, custodian=args.custodian)
+            print(json_dumps({"ok": True, "tree": tree}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "seal":
+            out = h.seal_package(args.package, args.seal, operator=args.operator)
+            print(json_dumps({"ok": True, "seal": out["seal"], "package": out["package"]},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "break":
+            out = h.report_seal_broken(
+                seal_no=args.seal, package_id=args.package, waybill_id=args.waybill,
+                operator=args.operator, reason=args.reason,
+            )
+            print(json_dumps({"ok": True, "break": out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "unseal":
+            out = h.unseal_package(args.package, operator=args.operator, reason=args.reason)
+            print(json_dumps({"ok": True, "break": out}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "ship":
+            payload = _read_json_arg(args.payload_file, args.payload_json)
+            result = h.ship(ShipmentRequest.coerce(payload))
+            print(json_dumps({"ok": True, "shipment": result}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "receive":
+            payload = _read_json_arg(args.payload_file, args.payload_json)
+            result = h.receive(ReceiptRequest.coerce(payload))
+            print(json_dumps({"ok": True, "receipt": result}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "waybill-show":
+            print(json_dumps({"ok": True, "waybill": h.waybill_view(args.waybill)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "waybills":
+            waybills = h.list_waybills()
+            print(json_dumps({"ok": True, "waybills": waybills, "count": len(waybills)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "operation-show":
+            print(json_dumps({"ok": True, "operation": h.get_operation(args.op)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "operations":
+            print(json_dumps({"ok": True, "operations": h.list_operations(args.kind)},
+                             indent=2, sort_keys=True))
+            return 0
+
+        if command == "overview":
+            print(json_dumps({"ok": True, "overview": h.overview()}, indent=2, sort_keys=True))
+            return 0
+
+        if command == "recover":
+            report = h.recover()
+            print(json_dumps({"ok": report["ok"], "recovery": report}, indent=2, sort_keys=True))
+            return 0 if report.get("ok") else 1
+
+        raise SystemExit(f"unknown handover command {command!r}")
+    except HandoverError as exc:
+        print(json_dumps(_handover_error_payload(exc), indent=2, sort_keys=True), file=sys.stderr)
+        return 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="capture-station",
@@ -593,6 +763,180 @@ def build_parser() -> argparse.ArgumentParser:
     p_qc_rec = qc_sub.add_parser("recover", help="reconcile QC tickets and sweep leftovers")
     _add_storage_args(p_qc_rec)
     p_qc_rec.set_defaults(func=cmd_qc)
+
+    # ------------------------------------------------------------------
+    # handover: physical paper volumes, boxes, seals, waybills and receipt
+    # ------------------------------------------------------------------
+    p_ho = sub.add_parser(
+        "handover",
+        help="physical paper handover: studio packing, carrier shipment, library receipt",
+    )
+    ho_sub = p_ho.add_subparsers(dest="handover_command", required=True)
+
+    p_ho_party = ho_sub.add_parser("party-register", help="register a simulated role party")
+    _add_storage_args(p_ho_party)
+    p_ho_party.add_argument("--party", required=True, help="party id, e.g. STUDIO-MAIN")
+    p_ho_party.add_argument("--role", required=True,
+                            choices=["studio", "carrier", "library", "other"],
+                            help="studio=工作室, carrier=承运人, library=接收馆")
+    p_ho_party.add_argument("--name", help="display name (may be Chinese)")
+    p_ho_party.set_defaults(func=cmd_handover)
+
+    p_ho_parties = ho_sub.add_parser("parties", help="list registered parties")
+    _add_storage_args(p_ho_parties)
+    p_ho_parties.set_defaults(func=cmd_handover)
+
+    p_ho_vol_reg = ho_sub.add_parser("volume-register", help="register one physical volume by barcode")
+    _add_storage_args(p_ho_vol_reg)
+    p_ho_vol_reg.add_argument("--barcode", required=True)
+    p_ho_vol_reg.add_argument("--repair", required=True, help="corresponding repair id (修补编号)")
+    p_ho_vol_reg.add_argument("--custodian", required=True, help="initial custodian party id")
+    p_ho_vol_reg.add_argument("--suspended", action="store_true", help="register already suspended")
+    p_ho_vol_reg.add_argument("--reason")
+    p_ho_vol_reg.set_defaults(func=cmd_handover)
+
+    p_ho_vol_show = ho_sub.add_parser("volume-show", help="show one volume's custodian and suspension")
+    _add_storage_args(p_ho_vol_show)
+    p_ho_vol_show.add_argument("--barcode", required=True)
+    p_ho_vol_show.set_defaults(func=cmd_handover)
+
+    p_ho_vol_list = ho_sub.add_parser("volumes", help="list volumes with filters")
+    _add_storage_args(p_ho_vol_list)
+    p_ho_vol_list.add_argument("--repair")
+    p_ho_vol_list.add_argument("--custodian")
+    filt = p_ho_vol_list.add_mutually_exclusive_group()
+    filt.add_argument("--suspended", action="store_true")
+    filt.add_argument("--unsuspended", action="store_true")
+    p_ho_vol_list.set_defaults(func=cmd_handover)
+
+    p_ho_susp = ho_sub.add_parser("suspend", help="custodian suspends a volume's release")
+    _add_storage_args(p_ho_susp)
+    p_ho_susp.add_argument("--barcode", required=True)
+    p_ho_susp.add_argument("--actor", help="acting custodian id (defaults to current custodian)")
+    p_ho_susp.add_argument("--reason", default="suspension registered")
+    p_ho_susp.set_defaults(func=cmd_handover)
+
+    p_ho_resume = ho_sub.add_parser("resume", help="custodian clears a volume suspension")
+    _add_storage_args(p_ho_resume)
+    p_ho_resume.add_argument("--barcode", required=True)
+    p_ho_resume.add_argument("--actor")
+    p_ho_resume.add_argument("--reason")
+    p_ho_resume.set_defaults(func=cmd_handover)
+
+    p_ho_pkg_create = ho_sub.add_parser("package-create", help="create an inner box or outer box")
+    _add_storage_args(p_ho_pkg_create)
+    p_ho_pkg_create.add_argument("--package", required=True, help="package id")
+    p_ho_pkg_create.add_argument("--kind", required=True, choices=["inner", "outer"],
+                                 help="inner=内盒, outer=外箱")
+    p_ho_pkg_create.add_argument("--custodian", required=True)
+    p_ho_pkg_create.set_defaults(func=cmd_handover)
+
+    p_ho_pkg_show = ho_sub.add_parser("package-show", help="show a package containment tree")
+    _add_storage_args(p_ho_pkg_show)
+    p_ho_pkg_show.add_argument("--package", required=True)
+    p_ho_pkg_show.set_defaults(func=cmd_handover)
+
+    p_ho_pkg_list = ho_sub.add_parser("packages", help="list packages")
+    _add_storage_args(p_ho_pkg_list)
+    p_ho_pkg_list.add_argument("--kind", choices=["inner", "outer"])
+    p_ho_pkg_list.add_argument("--custodian")
+    pkg_filt = p_ho_pkg_list.add_mutually_exclusive_group()
+    pkg_filt.add_argument("--sealed", action="store_true")
+    pkg_filt.add_argument("--unsealed", action="store_true")
+    p_ho_pkg_list.set_defaults(func=cmd_handover)
+
+    p_ho_add_vol = ho_sub.add_parser("package-add-volume", help="put a volume into a package")
+    _add_storage_args(p_ho_add_vol)
+    p_ho_add_vol.add_argument("--package", required=True)
+    p_ho_add_vol.add_argument("--barcode", required=True)
+    p_ho_add_vol.add_argument("--custodian", required=True)
+    p_ho_add_vol.set_defaults(func=cmd_handover)
+
+    p_ho_rm_vol = ho_sub.add_parser("package-remove-volume", help="take a volume out of an open package")
+    _add_storage_args(p_ho_rm_vol)
+    p_ho_rm_vol.add_argument("--package", required=True)
+    p_ho_rm_vol.add_argument("--barcode", required=True)
+    p_ho_rm_vol.add_argument("--custodian", required=True)
+    p_ho_rm_vol.set_defaults(func=cmd_handover)
+
+    p_ho_add_inner = ho_sub.add_parser("package-add-inner", help="put an inner box into an outer box")
+    _add_storage_args(p_ho_add_inner)
+    p_ho_add_inner.add_argument("--outer", required=True)
+    p_ho_add_inner.add_argument("--inner", required=True)
+    p_ho_add_inner.add_argument("--custodian", required=True)
+    p_ho_add_inner.set_defaults(func=cmd_handover)
+
+    p_ho_rm_inner = ho_sub.add_parser("package-remove-inner", help="take an inner box out of an outer")
+    _add_storage_args(p_ho_rm_inner)
+    p_ho_rm_inner.add_argument("--outer", required=True)
+    p_ho_rm_inner.add_argument("--inner", required=True)
+    p_ho_rm_inner.add_argument("--custodian", required=True)
+    p_ho_rm_inner.set_defaults(func=cmd_handover)
+
+    p_ho_seal = ho_sub.add_parser("seal", help="seal a package with a new unique seal number")
+    _add_storage_args(p_ho_seal)
+    p_ho_seal.add_argument("--package", required=True)
+    p_ho_seal.add_argument("--seal", required=True, help="globally unique seal number (封签号)")
+    p_ho_seal.add_argument("--operator", default="studio-clerk")
+    p_ho_seal.set_defaults(func=cmd_handover)
+
+    p_ho_break = ho_sub.add_parser("break", help="register a seal break (does not move custody)")
+    _add_storage_args(p_ho_break)
+    break_sel = p_ho_break.add_mutually_exclusive_group(required=True)
+    break_sel.add_argument("--seal", help="seal number to break")
+    break_sel.add_argument("--package", help="package whose current seal to break")
+    p_ho_break.add_argument("--waybill", help="waybill id when breaking during receipt scanning")
+    p_ho_break.add_argument("--operator", default="local-entry")
+    p_ho_break.add_argument("--reason")
+    p_ho_break.set_defaults(func=cmd_handover)
+
+    p_ho_unseal = ho_sub.add_parser("unseal", help="sender-side break before repacking")
+    _add_storage_args(p_ho_unseal)
+    p_ho_unseal.add_argument("--package", required=True)
+    p_ho_unseal.add_argument("--operator", default="studio-clerk")
+    p_ho_unseal.add_argument("--reason")
+    p_ho_unseal.set_defaults(func=cmd_handover)
+
+    p_ho_ship = ho_sub.add_parser("ship", help="ship sealed packages to a carrier and receiver")
+    _add_storage_args(p_ho_ship)
+    ship_src = p_ho_ship.add_mutually_exclusive_group(required=True)
+    ship_src.add_argument("--payload-file", help="shipment JSON (operation_id/sender/carrier/receiver/packages/volume_acceptances)")
+    ship_src.add_argument("--payload-json", help="inline shipment JSON")
+    p_ho_ship.set_defaults(func=cmd_handover)
+
+    p_ho_receive = ho_sub.add_parser("receive", help="receive scans against a waybill")
+    _add_storage_args(p_ho_receive)
+    recv_src = p_ho_receive.add_mutually_exclusive_group(required=True)
+    recv_src.add_argument("--payload-file", help="receipt JSON (operation_id/waybill_id/operator/scans)")
+    recv_src.add_argument("--payload-json", help="inline receipt JSON")
+    p_ho_receive.set_defaults(func=cmd_handover)
+
+    p_ho_wb_show = ho_sub.add_parser("waybill-show", help="show manifest, break/receipt records, delivered/outstanding")
+    _add_storage_args(p_ho_wb_show)
+    p_ho_wb_show.add_argument("--waybill", required=True)
+    p_ho_wb_show.set_defaults(func=cmd_handover)
+
+    p_ho_wb_list = ho_sub.add_parser("waybills", help="list waybills")
+    _add_storage_args(p_ho_wb_list)
+    p_ho_wb_list.set_defaults(func=cmd_handover)
+
+    p_ho_op_show = ho_sub.add_parser("operation-show", help="show an idempotent shipment/receipt operation ticket")
+    _add_storage_args(p_ho_op_show)
+    p_ho_op_show.add_argument("--op", required=True)
+    p_ho_op_show.set_defaults(func=cmd_handover)
+
+    p_ho_ops = ho_sub.add_parser("operations", help="list handover operation ledgers")
+    _add_storage_args(p_ho_ops)
+    p_ho_ops.add_argument("--kind", choices=["shipment", "receipt"])
+    p_ho_ops.set_defaults(func=cmd_handover)
+
+    p_ho_overview = ho_sub.add_parser("overview", help="counts and open waybills")
+    _add_storage_args(p_ho_overview)
+    p_ho_overview.set_defaults(func=cmd_handover)
+
+    p_ho_rec = ho_sub.add_parser("recover", help="reconcile handover tickets after restart")
+    _add_storage_args(p_ho_rec)
+    p_ho_rec.set_defaults(func=cmd_handover)
 
     return parser
 

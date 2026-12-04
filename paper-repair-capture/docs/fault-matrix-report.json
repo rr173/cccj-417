@@ -18,7 +18,7 @@
     "replay_version": 1
   },
   "lease_reboot_gc": {
-    "credential_after_release_error": "LeaseError: lease lease_e0854868dc06e96329153600 is 'released'; its read credential can no longer be used",
+    "credential_after_release_error": "LeaseError: lease lease_db8d744259e167da195fa8fd is 'released'; its read credential can no longer be used",
     "gc_pinned": {
       "cleaned_trash": [],
       "dry_run": false,
@@ -26,7 +26,7 @@
       "pinned": [
         {
           "lease_ids": [
-            "lease_e0854868dc06e96329153600"
+            "lease_db8d744259e167da195fa8fd"
           ],
           "repair_id": "R-READER",
           "version": 1
@@ -47,10 +47,10 @@
           "active_lease_count": 0,
           "group_rel": "groups/R-READER/v1",
           "photo_count": 4,
-          "reclaimed_at": "2026-12-04T07:10:29.999528+00:00",
+          "reclaimed_at": "2026-12-04T08:53:55.044072+00:00",
           "repair_id": "R-READER",
           "total_bytes": 320,
-          "trash_rel": "trash/R-READER__v1__f886f422621f",
+          "trash_rel": "trash/R-READER__v1__eb3221f1bc1c",
           "version": 1
         }
       ],

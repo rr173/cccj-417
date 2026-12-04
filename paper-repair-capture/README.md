@@ -30,6 +30,26 @@
   验收单（含最终对应关系、历次整改/闭合所依据的判定与照片坐标、证据索引），
   可凭验收单编号读取各轮证据原字节。QC 证据在票据目录下独立保存副本，
   不申请读租约、不阻止撤下/回收；原组被 GC 删除后质检证据仍完整可读。
+- 在同一本地入口上新增**实体纸本交接服务（Handover）**，用
+  `python3 -m capture_station.cli handover ...` 模拟**工作室 / 承运人 /
+  接收馆**三个角色：每册登记唯一条码、当前保管方与修补编号；纸本可装入
+  内盒或直接装入外箱，外箱可装内盒，每册与每个内盒同时只属于一个包装；
+  封签号全局唯一且覆盖包装全部内容，已封包装及其内容不可直接改动，交运前
+  可拆封重箱且重封必须用新号；交运指定承运人、接收馆与若干相互独立的
+  已封包装，逐册校验仍由发货方保管且未暂停，并为每册指定一张属于该修补、
+  原质检已正式放行的验收单（`ACC-...`，照片验收与证据仍由 QC 服务管理），
+  整批原子转为承运人保管，运单冻结当时的包装树、封签与逐册验收单编号；
+  保管方（运输途中即承运人）可对册暂停/解除暂停（如受潮），暂停随册转移、
+  接收馆可点收暂停册并接管责任，解除前不能再次交运，但不改变原照片验收
+  结论；接收馆按运单扫码，完好封签可整箱/整盒点收，拆封登记后可点收已
+  露出的完整内盒（按完好封签）或单册，拆封本身不动保管方，只转移实际
+  点收范围，未点收仍归承运人、可稍后续收，已点收纸本可重新装箱再交运
+  （即使上一单仍有欠交）；错单、错封签、重复点收、从未拆包装里单点一册/
+  一盒均整批明确拒绝；交运与点收均带操作编号，同号同内容重送返回当时
+  结果、同号改内容拒绝；按册查保管方/暂停状态，按运单查发运清单、拆封与
+  点收记录、已交/欠交条码，后续重装箱或再交运不覆盖旧运单事实；全局
+  `flock` 保证不同进程的发货/暂停/拆封/收货可并发且同一册不可能同时属于
+  两笔未点收运输，重启后已确认保管结果全部保留。
 
 ## 目录布局
 
@@ -61,6 +81,14 @@
     evidence/<order-id>/round-<R>/slot-<NNNN>.bin  # 每轮每槽位照片原字节副本
     evidence-staging/copy-<nonce>/  # 证据复制的私有暂存（重启可整体清除）
     locks/qc-order-<order-id>.lock
+  handover/                          # 实体纸本交接业务（只引用 ACC 编号，不存照片证据）
+    parties/<party-id>.json         # 工作室/承运人/接收馆等本地角色
+    volumes/<barcode>.json           # 每册：修补编号、当前保管方、暂停状态与保管历史
+    packages/<package-id>.json       # 内盒/外箱：当前子项、父外箱、封签状态
+    seals/<seal-no>.json             # 全局唯一封签台账（含拆封时间/原因/所属运单）
+    waybills/<waybill-id>.json      # 运单：发运快照（包装树/封签/逐册验收单）+ 拆封与点收记录
+    operations/<op-id>.json          # 交运/点收操作编号的幂等台账与当时结果
+    locks/handover-global.lock       # 跨进程全局事务锁
 ```
 
 代码默认不创建数据库。所有提交事实都是 JSON 文件或不可变照片目录；原子性来自
@@ -71,9 +99,10 @@
 在项目根目录（本文件所在目录）执行：
 
 ```bash
-# 45 个单元/集成测试，约 20 秒；其中 28 个覆盖双人质检（含真实子进程
-# QC 全流程与 8 线程跨 Station 并发合入），另有内存磁盘上的 10 万无关
-# 文件快路径测试
+# 89 个单元/集成测试，约 52 秒；覆盖拍摄协议、租约/GC、12 断电点、
+# 双人质检（含真实子进程 QC 全流程与 8 线程跨 Station 并发合入），
+# 以及实体纸本交接（包装/封签/交运闸门/点收规则/暂停随册/幂等/重启/
+# 跨线程同册竞争），另有内存磁盘上的 10 万无关文件快路径测试
 python3 -m unittest discover -s tests -v
 
 # 12 个断电点矩阵 + 已回包修补重启 + 租约/撤下/释放/GC 全场景
@@ -83,6 +112,13 @@ python3 -m capture_station.cli fault-matrix \
 # 真实子进程跑完 QC 全业务：冲突整批回滚、并发交稿、复拍推进、字节变化
 # 失效/离线陈旧批拒绝、整改闭合、验收单、GC 后证据读取、重启恢复
 python3 scripts/qc_workflow_check.py --root runtime/qc-workflow
+
+# 真实子进程（每个业务动作一个 CLI 进程）跑完实体交接三角色全业务：
+# 登记/装箱/封签/交运快照、暂停、错单错封签与未拆包装单点拒绝、
+# 整箱/整盒/拆封后单册点收、暂停册随接、欠交续收、已收册重装箱再交运、
+# 旧运单历史不变、重启恢复、两进程抢运同册恰好一胜、操作号幂等/改内容拒绝、
+# QC 验收结论与证据不受影响。24 项断言全部通过并打印 JSON 报告
+python3 scripts/handover_workflow_check.py --root runtime/handover-workflow
 
 # 两个真实进程并发提交两个不相交修补
 python3 scripts/concurrency_check.py \
@@ -363,6 +399,196 @@ python3 scripts/qc_workflow_check.py --root "$ROOT/workflow"
 `{"photos":[{"page":"front","sequence":1,"seed":"any-seed"}]}` 用
 `test_bytes(seed, size)` 生成测试字节，便于在不同版本/坐标间精确构造
 “字节相同/变化”的复拍场景；不传时保持原有 `--pages/--seed` 行为不变。
+
+## 实体纸本交接服务（Handover：工作室 / 承运人 / 接收馆）
+
+在拍摄台与 QC 验收单之上新增 `capture_station.handover.HandoverService`
+（`station.handover`）与 `python3 -m capture_station.cli handover ...`
+本地入口。它只管理**实体纸本的保管、包装、封签、运单与点收**；交运时
+逐册引用原 QC 服务已正式放行的验收单编号（`ACC-<order_id>`），照片验收
+结论与证据仍由 QC 服务管理，交接业务不复制任何证据字节。所有交接事实
+都是 `<ticket-root>/handover/` 下的原子 JSON 票据；每个变更事务持有同一把
+跨进程 `flock`（`handover/locks/handover-global.lock`），因此不同进程的
+发货、暂停、拆封、收货串行提交，整批校验通过后才一次性落盘。
+
+### 语义要点
+
+- **登记**：每册一个全局唯一条码 `barcode`，记录 `repair_id`（修补编号）
+  与初始保管方 `custodian`；重复条码直接冲突。可选登记角色方
+  （`studio`/`carrier`/`library`/`other`，支持中文角色名）。
+- **包装树**：`inner`（内盒）与 `outer`（外箱）两类包装；册可直接进内盒
+  或外箱，外箱可装内盒。每册的直接容器至多一个、每个内盒的父外箱至多
+  一个；加入已在别处的册/内盒会被拒绝。只有包装当前保管方可以装/拆。
+- **封签**：封签号全局唯一且永久不可复用（拆封后重封必须用新号）。
+  `seal` 后包装 `state=sealed`，其内容（含子内盒）不可增删；
+  `break`/`unseal` 登记拆封后包装回到可编辑状态并保留旧封签台账。
+  封签记录覆盖包装子树全部条码（`covers_barcodes`）。
+- **交运 `ship`**：请求带稳定操作编号 `operation_id`（即运单号
+  `waybill_id`）、`sender/carrier/receiver`、若干**相互独立**的已封顶层
+  包装，以及 `{barcode: acceptance_id}`（必须恰好覆盖包装树内全部册）。
+  逐册校验：验收单存在且其 QC 订单 `released`、验收单 `status=issued`、
+  `acceptance.repair_id == 册.repair_id`；册仍由 `sender` 保管；未暂停；
+  不在另一笔未完成运单上。任一不满足则整笔拒绝（`HandoverRejectionError`
+  的 `reasons` 带稳定 `code`），不写任何状态。通过后：全部册与包装节点
+  保管方转为承运人、册写入 `open_waybill_id`；运单文档冻结发运时的包装
+  树（每节点封签/直接子项/子树条码）、全部封签与逐册验收单编号。
+- **幂等**：交运/点收操作号写入 `handover/operations/<op>.json` 并保存
+  请求指纹。同号同内容重送返回当时结果（`idempotent_replay=true`）；
+  同号不同内容抛 `HandoverConflictError`。崩溃后若运单票据已存在而操作
+  台账缺失，重试会按运单收敛；`handover recover`（标准 `recover` 也会
+  附带执行）重建缺失台账并清理原子写临时文件。
+- **暂停放行**：`suspend/resume` 只允许**当前保管方**操作（省略 actor
+  时以当前保管方身份执行）。工作室装箱后可暂停（如受潮）；交运后保管方
+  是承运人，由承运人在途登记/解除；接收馆整箱或逐册点收时暂停册照样
+  接管保管责任，`suspended` 与原因/历史随册保留；未解除的册不能再次
+  `ship`。暂停完全不触碰 QC 验收单。
+- **点收 `receive`**：一笔点收带操作号与一组扫码行，每行是
+  `{type:"package", seal_no|package_id}`（整封包装）或
+  `{type:"volume", barcode}`（单册）。校验全部针对该运单的冻结快照：
+  运单不存在→`wrong_waybill`；封签不在该运单上→`wrong_seal`；包装不在
+  运单上→`package_not_on_waybill`；条码不在运单上→
+  `barcode_not_on_waybill`；封签已拆→`seal_already_broken`；目标或其
+  密封祖先未登记拆封→`not_exposed`（从尚未拆开的包装里单点一册/一盒）；
+  目标子树已有部分/全部已交→`package_partially_received`/
+  `duplicate_receipt`；同批扫码范围重叠→`batch_scope_overlap`。整批任一
+  失败则整批不生效。
+- **范围转移**：整封点收把该包装**整棵子树**的册与包装节点保管方转给
+  接收馆；单册点收只转该册，并把它从已拆开的活动容器子项中移除
+  （运单快照保留原包装事实）。`break` 只追加运单拆封事件、更新封签/
+  包装状态，**不改变任何册的保管方**。未点收条码仍挂在承运人/原运单上，
+  运单状态在 `partially_received` 与 `completed` 间推进，可分多次、跨进程、
+  跨重启续收。
+- **再交运与历史**：已点收的册（保管方已是接收馆、`open_waybill_id`
+  清空）可拆旧箱/单册移出后装入新包装、用新封签，以接收馆为 `sender`
+  发起新运单——即使旧运单仍有欠交。旧运单文档只追加拆封/点收记录，
+  发运清单与当时已交记录永不被后续装箱/再交运改写。
+- **并发与重启**：全局锁 + 每事务原子 JSON 提交保证“同一册不能同时属于
+  两笔未点收运输”（线程与真实进程竞争均有测试）；新 `CaptureStation`
+  指向同一 `--ticket-dir` 即可读到全部已确认保管结果。
+
+### Python 接口示例
+
+```python
+from capture_station import CaptureStation, ShipmentRequest, ReceiptRequest
+
+station = CaptureStation("/mnt/archive", "/mnt/tickets")
+h = station.handover
+
+# 三个本地角色（id 即可，name 可中文）；不注册也可直接用 id
+h.register_party("STUDIO", "studio", "纸本修复工作室")
+h.register_party("CARRIER", "carrier", "承运人甲")
+h.register_party("LIBRARY", "library", "省图书馆接收馆")
+
+# 登记册：条码 -> 修补编号 -> 当前保管方
+h.register_volume("BC-A1", repair_id="R-2026-001", custodian="STUDIO")
+
+# 装箱：内盒装册，外箱装内盒（也可直接装册）
+h.create_package("IN-1", "inner", custodian="STUDIO")
+h.create_package("OUT-1", "outer", custodian="STUDIO")
+h.add_volume_to_package("IN-1", "BC-A1", custodian="STUDIO")
+h.add_inner_package("OUT-1", "IN-1", custodian="STUDIO")
+h.seal_package("IN-1", "SEAL-0001", operator="packer")
+h.seal_package("OUT-1", "SEAL-0002", operator="packer")
+
+# 交运：每册一张属于该修补且已正式放行的验收单（由 QC 服务签发）
+result = h.ship(ShipmentRequest.coerce({
+    "operation_id": "WB-2026-001",          # 同时是运单号
+    "sender": "STUDIO", "carrier": "CARRIER", "receiver": "LIBRARY",
+    "packages": ["OUT-1"],
+    "volume_acceptances": {"BC-A1": "ACC-QC-20261204-001"},
+    "operator": "shipping-clerk",
+}))
+assert result["status"] == "in_transit"
+
+# 承运人在途暂停（如受潮）；接收馆仍可点收
+h.suspend_volume("BC-A1", actor="CARRIER", reason="运输途中受潮迹象")
+h.report_seal_broken(waybill_id="WB-2026-001", seal_no="SEAL-0002",
+                     operator="lib-clerk", reason="到馆拆外箱")
+receipt = h.receive(ReceiptRequest.coerce({
+    "operation_id": "RC-0001", "waybill_id": "WB-2026-001",
+    "operator": "lib-clerk",
+    "scans": [{"type": "package", "seal_no": "SEAL-0001"}],  # 整内盒点收
+}))
+assert receipt["received_barcodes"] == ["BC-A1"]
+assert h.volume_status("BC-A1")["custodian"] == "LIBRARY"
+assert h.volume_status("BC-A1")["suspended"] is True   # 暂停随册保留
+
+# 查询：按册 / 按运单
+h.volume_status("BC-A1")
+h.waybill_view("WB-2026-001")   # 发运清单、拆封事件、点收记录、已交/欠交
+h.list_waybills()
+h.recover()                     # 重启后对账/补台账
+```
+
+`HandoverRejectionError.reasons` 给出整批拒绝的全部结构化原因
+（`code` 见上文语义要点）；`HandoverConflictError` 用于操作号同号改内容、
+条码/封签/包装 id 唯一冲突与同册重复在运。
+
+### 命令行示例（三个角色都走同一个本地入口）
+
+```bash
+ROOT=/tmp/paper-handover-demo
+A="--archive-dir $ROOT/archive --ticket-dir $ROOT/tickets"
+
+# 角色登记与册登记（验收单仍由既有 qc release 产生，如 ACC-QC-001）
+python3 -m capture_station.cli handover party-register $A \
+  --party STUDIO --role studio --name 工作室
+python3 -m capture_station.cli handover party-register $A \
+  --party CARRIER --role carrier --name 承运人
+python3 -m capture_station.cli handover party-register $A \
+  --party LIBRARY --role library --name 接收馆
+python3 -m capture_station.cli handover volume-register $A \
+  --barcode BC-1 --repair R-1 --custodian STUDIO
+
+# 装箱、封签（封签号唯一；拆封后重封用新号）
+python3 -m capture_station.cli handover package-create $A \
+  --package IN-1 --kind inner --custodian STUDIO
+python3 -m capture_station.cli handover package-create $A \
+  --package OUT-1 --kind outer --custodian STUDIO
+python3 -m capture_station.cli handover package-add-volume $A \
+  --package IN-1 --barcode BC-1 --custodian STUDIO
+python3 -m capture_station.cli handover package-add-inner $A \
+  --outer OUT-1 --inner IN-1 --custodian STUDIO
+python3 -m capture_station.cli handover seal $A --package IN-1 --seal SEAL-1
+python3 -m capture_station.cli handover seal $A --package OUT-1 --seal SEAL-2
+
+# 交运载荷文件：{"operation_id","sender","carrier","receiver",
+#               "packages":[...],"volume_acceptances":{"BC-1":"ACC-QC-001"}}
+python3 -m capture_station.cli handover ship $A --payload-file ship.json
+
+# 暂停 / 拆封登记（不改变保管方）/ 点收载荷
+python3 -m capture_station.cli handover suspend $A \
+  --barcode BC-1 --actor CARRIER --reason 受潮
+python3 -m capture_station.cli handover break $A --waybill WB-1 --seal SEAL-2
+python3 -m capture_station.cli handover receive $A --payload-file receive.json
+# receive.json: {"operation_id":"RC-1","waybill_id":"WB-1","operator":"lib",
+#   "scans":[{"type":"package","seal_no":"SEAL-1"}]}
+#   或 {"type":"volume","barcode":"BC-1"}
+
+# 查询与重启恢复
+python3 -m capture_station.cli handover volume-show  $A --barcode BC-1
+python3 -m capture_station.cli handover volumes      $A --custodian LIBRARY
+python3 -m capture_station.cli handover waybill-show $A --waybill WB-1
+python3 -m capture_station.cli handover waybills     $A
+python3 -m capture_station.cli handover operation-show $A --op RC-1
+python3 -m capture_station.cli handover recover     $A
+```
+
+业务拒绝时 CLI 在 stderr 输出
+`{"error":{"type":"HandoverRejectionError","message":...,"reasons":[...]}}`
+并以退出码 2 结束，便于脚本/外部入口按 `code` 分支处理。
+
+### 可复跑本地测试
+
+- `python3 -m unittest tests.test_handover -v`：43 个用例，覆盖登记唯一性、
+  包装/封签不变量、交运全部闸门与原子拒绝、幂等/改内容冲突、暂停随册、
+  四类点收拒绝、整箱/整盒/单册范围、部分点收与续收、重装箱再交运与旧单
+  历史不变、重启恢复与台账补建、8 线程并发不相交交运与同册竞争恰好一胜、
+  进程内 CLI 冒烟，以及真实子进程工作流脚本。
+- `python3 scripts/handover_workflow_check.py --root runtime/handover-workflow`：
+  约 13 秒、25 项断言的真实多进程三角色全流程（含两进程抢运同册与
+  QC 结论不变校验），stdout 打印 JSON 报告；`./run_checks.sh` 会自动执行
+  并校验关键断言。
 
 ## 断电顺序与故障模拟器
 
